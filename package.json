@@ -11,7 +11,7 @@
     "dev": "concurrently -n API,WEB -c blue,cyan \"npm:dev:backend\" \"npm:dev:frontend\"",
     "dev:backend": "npm run dev --workspace backend",
     "dev:frontend": "npm run dev --workspace frontend",
-    "build": "npm run build --workspace frontend",
+    "build": "npm run build --workspace frontend && node -e \"const fs = require('fs'); fs.cpSync('frontend/dist', 'dist', {recursive: true});\"",
     "lint": "npm run lint --workspaces",
     "test": "npm run test --workspaces",
     "test:chat:safe": "npm run test:chat:safe --workspace backend",
