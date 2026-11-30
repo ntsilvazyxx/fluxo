@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import { createPrismaClient } from '../src/infrastructure/database/prisma.js';
+import { runDatabaseCommand } from '../src/infrastructure/database/connection-policy.js';
 import {
   assertChatHomologationDatabase,
   getChatHomologationDatabaseUrl,
@@ -26,22 +27,13 @@ const timeoutIndex = args.indexOf('--timeout');
 const timeoutMs = timeoutIndex !== -1 && args[timeoutIndex + 1] ? Number.parseInt(args[timeoutIndex + 1], 10) : 60_000;
 
 async function main() {
-  let databaseUrl;
-  try {
-    databaseUrl = getChatHomologationDatabaseUrl();
-  } catch (error) {
-    console.error(`Execução de reconciliação recusada pelos guards de segurança: ${error.message}`);
-    process.exit(1);
-  }
-
-  const prisma = createPrismaClient(databaseUrl);
+  const prisma = createPrismaClient(getChatHomologationDatabaseUrl());
 
   try {
     const homologationInfo = await assertChatHomologationDatabase(prisma);
     console.info(`[Reconciliação Chat] Ambiente verificado com sucesso:`);
     console.info(`  Banco: ${homologationInfo.database}`);
     console.info(`  Versão: ${homologationInfo.version}`);
-    console.info(`  Usuário: ${homologationInfo.currentUser}`);
     console.info(`  Modo: ${dryRun ? 'DRY-RUN (Simulação)' : 'EXECUÇÃO REAL'}`);
     console.info(`  Limite: ${limit}`);
     console.info(`  Timeout: ${timeoutMs}ms`);
@@ -62,15 +54,10 @@ async function main() {
     });
 
     console.info('\n[Relatório de Reconciliação]');
-    console.info(JSON.stringify(report, null, 2));
-
-    process.exit(0);
-  } catch (error) {
-    console.error('\n[Erro na Reconciliação do Chat]', error);
-    process.exit(1);
+    console.info(JSON.stringify(report, (key, value) => ['error', 'reason', 'message'].includes(key) ? undefined : value, 2));
   } finally {
     await prisma.$disconnect();
   }
 }
 
-main();
+await runDatabaseCommand('[Reconciliação Chat]', main);

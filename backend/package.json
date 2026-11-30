@@ -14,11 +14,11 @@
     "test:chat:real": "node scripts/run-chat-real-homologation.js",
     "test:integration": "npm run prisma:generate && dotenv -e ../.env -- node scripts/run-integration.js",
     "db:check": "dotenv -e ../.env -- node scripts/check-database.js",
-    "db:seed": "dotenv -e ../.env -- prisma db seed",
-    "db:migrate:deploy": "dotenv -e ../.env -- prisma migrate deploy",
+    "db:seed": "dotenv -e ../.env -- node prisma/seed.js",
+    "db:migrate:deploy": "node scripts/deploy-integration-migrations.js",
     "admin:bootstrap": "dotenv -e ../.env -- node scripts/bootstrap-admin.js",
-    "prisma:generate": "dotenv -e ../.env -- prisma generate",
-    "prisma:validate": "dotenv -e ../.env -- prisma validate"
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate"
   },
   "dependencies": {
     "@prisma/adapter-mariadb": "7.10.1",

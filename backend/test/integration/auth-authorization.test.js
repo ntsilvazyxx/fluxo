@@ -22,6 +22,10 @@ suite('autenticação e autorização no MariaDB real', () => {
     const roleRows = await prisma.role.findMany(); roles = Object.fromEntries(roleRows.map((r) => [r.code, r]));
     assert.equal(Object.keys(roles).length, 4, 'O seed dos quatro perfis deve existir no banco de testes.');
     [admin, manager, technician, other] = await Promise.all([makeUser('ADMIN_MASTER','Admin Fase Dois'), makeUser('MANAGER','Gestor Fase Dois'), makeUser('TECHNICIAN','Tecnico Fase Dois'), makeUser('TECHNICIAN','Outro Tecnico')]);
+    await prisma.user.update({
+      where: { id: technician.id },
+      data: { recoveryEmailVerified: technician.emailNormalized, recoveryEmailVerifiedAt: new Date() },
+    });
     [team, foreignTeam] = await Promise.all([prisma.team.create({ data: { id: randomUUID(), name: `Equipe teste ${randomUUID()}` } }), prisma.team.create({ data: { id: randomUUID(), name: `Equipe externa ${randomUUID()}` } })]);
     await Promise.all([prisma.teamManager.create({ data: { id: randomUUID(), teamId: team.id, userId: manager.id, assignedAt: new Date() } }), prisma.teamMember.create({ data: { id: randomUUID(), teamId: team.id, userId: technician.id, joinedAt: new Date() } }), prisma.teamMember.create({ data: { id: randomUUID(), teamId: foreignTeam.id, userId: other.id, joinedAt: new Date() } })]);
     app = createApp({ prisma, config, passwordResetNotifier: async (notice) => { resetNotice = notice; } });

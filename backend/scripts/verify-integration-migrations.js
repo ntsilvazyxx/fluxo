@@ -1,44 +1,19 @@
 import mariadb from 'mariadb';
 import { expectedMigrations, MIGRATION_NAMES } from './integration-guard.js';
+import { buildDatabaseConnection, parseDatabaseUrl, runDatabaseCommand } from '../src/infrastructure/database/connection-policy.js';
 
 async function verifyMigrations() {
-  const urlStr = process.env.DATABASE_URL;
-  if (!urlStr) {
-    console.error('[VERIFY-MIGRATE][ERRO] DATABASE_URL nao informada no ambiente.');
-    process.exit(1);
-  }
-
-  let url;
-  try {
-    url = new URL(urlStr);
-  } catch {
-    console.error('[VERIFY-MIGRATE][ERRO] DATABASE_URL invalida.');
-    process.exit(1);
-  }
-
-  if (url.protocol !== 'mysql:' || url.hostname !== '127.0.0.1' || Number(url.port || 3306) !== 3306) {
-    console.error('[VERIFY-MIGRATE][ERRO] Destino deve ser mysql:// em 127.0.0.1:3306.');
-    process.exit(1);
-  }
-
-  const dbName = decodeURIComponent(url.pathname.replace(/^\//, ''));
-  if (dbName !== 'seaf_gestao_integration_2') {
-    console.error(`[VERIFY-MIGRATE][ERRO] Banco nao autorizado: "${dbName}".`);
-    process.exit(1);
-  }
-
-  const username = decodeURIComponent(url.username);
-  if (!['seaf_it2_run', 'seaf_it2_migrate'].includes(username)) {
-    console.error(`[VERIFY-MIGRATE][ERRO] Usuario deve ser seaf_it2_run ou seaf_it2_migrate (recebido: "${username}").`);
-    process.exit(1);
+  const url = process.env.DATABASE_URL;
+  const { host, port, database, user } = parseDatabaseUrl(url);
+  if (host !== '127.0.0.1' || port !== 3306 || database !== 'seaf_gestao_integration_2' ||
+      !['seaf_it2_run', 'seaf_it2_migrate'].includes(user)) {
+    console.error('[VERIFY-MIGRATE] Destino ou conta de integração não autorizado.');
+    process.exitCode = 1;
+    return;
   }
 
   const conn = await mariadb.createConnection({
-    host: url.hostname,
-    port: Number(url.port || 3306),
-    user: username,
-    password: decodeURIComponent(url.password),
-    database: dbName,
+    ...buildDatabaseConnection(url),
     connectTimeout: 5000,
   });
 
@@ -72,7 +47,6 @@ async function verifyMigrations() {
     console.info(JSON.stringify({
       status: allValid && migrations.length === 11 ? 'APROVADO' : 'DIVERGENCIA',
       servidor: info.v,
-      usuarioConectado: info.u,
       bancoAtivo: info.db,
       totalTabelas: tables.length,
       totalMigracoesAplicadas: migrations.length,
@@ -83,14 +57,11 @@ async function verifyMigrations() {
     }, null, 2));
 
     if (!allValid || migrations.length !== 11) {
-      process.exit(1);
+      process.exitCode = 1;
     }
   } finally {
     await conn.end();
   }
 }
 
-verifyMigrations().catch((err) => {
-  console.error('[VERIFY-MIGRATE][ERRO]', err.message);
-  process.exit(1);
-});
+await runDatabaseCommand('[VERIFY-MIGRATE]', verifyMigrations);

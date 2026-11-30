@@ -31,16 +31,17 @@ export function NotificationsMenu() {
   }, [request]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void loadNotifications();
-    }, 0);
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void loadNotifications();
+    });
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void loadNotifications();
       }
     }, 30000);
     return () => {
-      clearTimeout(timer);
+      active = false;
       clearInterval(interval);
     };
   }, [loadNotifications]);

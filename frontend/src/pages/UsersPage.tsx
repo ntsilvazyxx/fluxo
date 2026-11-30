@@ -45,8 +45,9 @@ export function UsersPage() {
     event.preventDefault();
     setBusy(true); setError(''); setMessage('');
     const form = new FormData(event.currentTarget);
+    const newEmail = String(form.get('newEmail') ?? '').trim();
     const payload = editing
-      ? { name: String(form.get('name') ?? ''), roleCode: String(form.get('roleCode') ?? ''), reason: String(form.get('reason') ?? '') }
+      ? { name: String(form.get('name') ?? ''), roleCode: String(form.get('roleCode') ?? ''), reason: String(form.get('reason') ?? ''), ...(newEmail ? { email: newEmail } : {}) }
       : { name: String(form.get('name') ?? ''), email: String(form.get('email') ?? ''), password: String(form.get('password') ?? ''), roleCode: String(form.get('roleCode') ?? '') };
     try {
       const response = await request(editing ? `/users/${editing.id}` : '/users', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify(payload) });
@@ -54,8 +55,12 @@ export function UsersPage() {
       if (!response.ok) throw new Error(body.error?.message ?? 'Não foi possível salvar o usuário.');
       if (editing) replaceUser(body.data.user);
       else setUsers((items) => [...items, body.data.user].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
-      setMessage(editing ? 'Usuário atualizado com sucesso.' : 'Usuário cadastrado com sucesso.');
       closeModals();
+      if (editing?.id === actor.id && body.data.user.email !== editing.email) {
+        await logout();
+      } else {
+        setMessage(editing ? 'Usuário atualizado com sucesso.' : 'Usuário cadastrado com sucesso.');
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Não foi possível salvar o usuário.');
     } finally {
@@ -67,31 +72,24 @@ export function UsersPage() {
     event.preventDefault();
     if (!resetting) return;
     const form = new FormData(event.currentTarget);
-    const password = String(form.get('password') ?? '');
-    const confirmation = String(form.get('confirmation') ?? '');
     setError(''); setMessage('');
-    if (password !== confirmation) { setError('A confirmação da senha não coincide.'); return; }
-    if (password.length < 12 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password)) {
-      setError('A senha deve ter ao menos 12 caracteres, com letra minúscula, maiúscula e número.');
-      return;
-    }
     setBusy(true);
     try {
       const response = await request(`/users/${resetting.id}/password-reset`, {
         method: 'POST',
-        body: JSON.stringify({ password, reason: String(form.get('reason') ?? '') }),
+        body: JSON.stringify({ reason: String(form.get('reason') ?? '') }),
       });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.error?.message ?? 'Não foi possível redefinir a senha.');
+      if (!response.ok) throw new Error(body.error?.message ?? 'Não foi possível iniciar a recuperação.');
       const target = resetting;
       setResetting(null);
       if (target.id === actor.id) {
         await logout();
       } else {
-        setMessage(`Senha de ${target.name} redefinida. As sessões ativas foram encerradas.`);
+        setMessage(`Recuperação de ${target.name} encaminhada para envio. As sessões ativas foram encerradas.`);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Não foi possível redefinir a senha.');
+      setError(cause instanceof Error ? cause.message : 'Não foi possível iniciar a recuperação.');
     } finally {
       setBusy(false);
     }
@@ -181,7 +179,7 @@ export function UsersPage() {
       </label>
 
       {message && <p role="status" className="mt-4 rounded-xl bg-brand-100 p-3 text-sm text-brand-900">{message}</p>}
-      {error && !changingStatus && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-danger">{error}</p>}
+      {error && !formMode && !changingStatus && !resetting && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-danger">{error}</p>}
 
       <div className="mt-5 divide-y divide-border overflow-hidden rounded-xl border border-border bg-white">
         {visible.length ? visible.map((item) => (
@@ -194,7 +192,7 @@ export function UsersPage() {
               <span className={`text-xs font-semibold ${item.isActive ? 'text-brand-900' : 'text-muted'}`}>{getRoleLabel(item.role)} · {item.isActive ? 'Ativo' : 'Inativo'}</span>
               {canEdit && <>
                 <button className="grid min-h-11 min-w-11 place-items-center rounded-lg text-brand-700 hover:bg-brand-100" aria-label={`Editar ${item.name}`} onClick={() => { setEditing(item); setFormMode('edit'); setError(''); setMessage(''); }}><Pencil size={17} /></button>
-                <button className="grid min-h-11 min-w-11 place-items-center rounded-lg text-brand-700 hover:bg-brand-100" aria-label={`Redefinir senha de ${item.name}`} onClick={() => { setResetting(item); setError(''); setMessage(''); }}><KeyRound size={17} /></button>
+                <button className="grid min-h-11 min-w-11 place-items-center rounded-lg text-brand-700 hover:bg-brand-100" aria-label={`Iniciar recuperação de ${item.name}`} onClick={() => { setResetting(item); setError(''); setMessage(''); }}><KeyRound size={17} /></button>
                 {item.id !== actor.id && <button className={`grid min-h-11 min-w-11 place-items-center rounded-lg hover:bg-brand-100 ${item.isActive ? 'text-danger' : 'text-success'}`} aria-label={item.isActive ? `Inativar ${item.name}` : `Reativar ${item.name}`} onClick={() => { setChangingStatus(item); setStatusResultUncertain(false); setError(''); setMessage(''); }}>{item.isActive ? <UserX size={17} /> : <UserCheck size={17} />}</button>}
               </>}
             </div>
@@ -203,15 +201,29 @@ export function UsersPage() {
       </div>
 
       {formMode && (
-        <div className="fixed inset-0 z-40 grid place-items-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="user-form-title">
-          <form onSubmit={submitForm} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-panel">
+        <div className="fixed inset-0 z-60 grid place-items-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="user-form-title">
+          <form onSubmit={submitForm} className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-panel">
             <div className="flex items-center justify-between">
               <h2 id="user-form-title" className="text-lg font-bold">{editing ? 'Editar usuário' : 'Novo usuário'}</h2>
-              <button type="button" onClick={closeModals} className="grid size-10 place-items-center rounded-lg hover:bg-background" aria-label="Fechar"><X size={19} /></button>
+              <button type="button" onClick={closeModals} disabled={busy} className="grid size-10 place-items-center rounded-lg hover:bg-background" aria-label="Fechar"><X size={19} /></button>
             </div>
             <div className="mt-5 space-y-4">
               <label className="block text-sm font-semibold">Nome<input className="field mt-1" name="name" defaultValue={editing?.name ?? ''} minLength={3} maxLength={160} required autoFocus /></label>
-              {!editing && <>
+              {editing ? <>
+                <label className="block text-sm font-semibold">
+                  E-mail atual
+                  <input className="field mt-1 bg-background text-muted" type="email" value={editing.email} readOnly />
+                </label>
+                <div>
+                  <label htmlFor="user-new-email" className="block text-sm font-semibold">Novo e-mail</label>
+                  <input id="user-new-email" className="field mt-1" name="newEmail" type="email" maxLength={254} autoComplete="off" aria-describedby="user-new-email-hint" />
+                  <p id="user-new-email-hint" className="mt-1 text-xs text-muted">
+                    Deixe em branco para manter o atual. {editing.id === actor.id
+                      ? 'Se alterar, entre novamente com o novo e-mail.'
+                      : 'A alteração encerra as sessões do usuário.'}
+                  </p>
+                </div>
+              </> : <>
                 <label className="block text-sm font-semibold">E-mail<input className="field mt-1" name="email" type="email" required /></label>
                 <label className="block text-sm font-semibold">Senha<input className="field mt-1" name="password" type="password" minLength={12} required /><span className="mt-1 block text-xs font-normal text-muted">Mínimo de 12 caracteres, com maiúscula, minúscula e número.</span></label>
               </>}
@@ -219,8 +231,9 @@ export function UsersPage() {
               <select id="user-role-select" aria-label="Perfil" className="field mt-1" name="roleCode" defaultValue={editing?.role.code ?? selectableRoles[0]?.code ?? 'TECHNICIAN'}>{selectableRoles.map((role) => <option key={role.code} value={role.code}>{role.label}</option>)}</select>
               {editing && <label className="block text-sm font-semibold">Justificativa<textarea className="field mt-1" name="reason" minLength={5} required /></label>}
             </div>
+            {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-danger">{error}</p>}
             <div className="mt-6 flex justify-end gap-2">
-              <button type="button" className="action-secondary" onClick={closeModals}>Cancelar</button>
+              <button type="button" className="action-secondary" disabled={busy} onClick={closeModals}>Cancelar</button>
               <button disabled={busy} className="action-primary">{busy ? 'Salvando…' : 'Salvar'}</button>
             </div>
           </form>
@@ -231,18 +244,17 @@ export function UsersPage() {
         <div className="fixed inset-0 z-40 grid place-items-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="password-reset-title">
           <form onSubmit={submitReset} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-panel">
             <div className="flex items-center justify-between">
-              <h2 id="password-reset-title" className="text-lg font-bold">Redefinir senha</h2>
-              <button type="button" onClick={closeModals} className="grid size-10 place-items-center rounded-lg hover:bg-background" aria-label="Fechar"><X size={19} /></button>
+              <h2 id="password-reset-title" className="text-lg font-bold">Iniciar recuperação</h2>
+              <button type="button" disabled={busy} onClick={closeModals} className="grid size-10 place-items-center rounded-lg hover:bg-background" aria-label="Fechar"><X size={19} /></button>
             </div>
-            <p className="mt-3 text-sm text-muted">Defina uma nova senha para <strong>{resetting.name}</strong>. A senha atual nunca é exibida e todas as sessões ativas serão encerradas.</p>
+            <p className="mt-3 text-sm text-muted">Ao confirmar, as sessões de <strong>{resetting.name}</strong> serão encerradas. O SEAF encaminhará as instruções ao e-mail institucional verificado do titular.</p>
             <div className="mt-5 space-y-4">
-              <label className="block text-sm font-semibold">Nova senha<input className="field mt-1" name="password" type="password" minLength={12} required autoFocus /><span className="mt-1 block text-xs font-normal text-muted">Mínimo de 12 caracteres, com maiúscula, minúscula e número.</span></label>
-              <label className="block text-sm font-semibold">Confirmar nova senha<input className="field mt-1" name="confirmation" type="password" minLength={12} required /></label>
-              <label className="block text-sm font-semibold">Justificativa<textarea className="field mt-1" name="reason" minLength={5} required /></label>
+              <label className="block text-sm font-semibold">Justificativa<textarea className="field mt-1" name="reason" minLength={5} maxLength={1000} required autoFocus /></label>
             </div>
+            {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-danger">{error}</p>}
             <div className="mt-6 flex justify-end gap-2">
-              <button type="button" className="action-secondary" onClick={closeModals}>Cancelar</button>
-              <button disabled={busy} className="action-primary">{busy ? 'Redefinindo…' : 'Redefinir senha'}</button>
+              <button type="button" disabled={busy} className="action-secondary" onClick={closeModals}>Cancelar</button>
+              <button disabled={busy} className="action-primary">{busy ? 'Encaminhando…' : 'Confirmar recuperação'}</button>
             </div>
           </form>
         </div>

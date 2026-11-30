@@ -48,6 +48,7 @@ export const createAuthRouter = ({ prisma, config, passwordResetNotifier }) => {
   router.post('/login', loginLimiter, accountLimiter, validate(loginSchema), asyncHandler(controller.login));
   router.post('/refresh', asyncHandler(controller.refresh));
   router.post('/logout', asyncHandler(controller.logout));
+  router.post('/activity', authenticate({ prisma, config }), asyncHandler(controller.activity));
   router.get('/me', asyncHandler(authenticate({ prisma, config })), controller.me);
   router.post(
     '/password/forgot',

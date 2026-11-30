@@ -1,4 +1,5 @@
 import { createPrismaClient } from '../src/infrastructure/database/prisma.js';
+import { runDatabaseCommand } from '../src/infrastructure/database/connection-policy.js';
 import {
   assertChatHomologationDatabase,
   getChatHomologationDatabaseUrl,
@@ -78,13 +79,8 @@ export async function verifyHomologationDatabase(url = process.env.CHAT_HOMOLOGA
 }
 
 if (process.argv[1]?.endsWith('verify-homologation-db.js')) {
-  verifyHomologationDatabase()
-    .then((result) => {
-      console.info('CONFIRMAÇÃO PROGRAMÁTICA DO BANCO DE HOMOLOGAÇÃO:');
-      console.info(JSON.stringify(result, null, 2));
-    })
-    .catch((error) => {
-      console.error('FALHA NA VERIFICAÇÃO:', error.message);
-      process.exit(1);
-    });
+  await runDatabaseCommand('[Verificação de homologação]', async () => {
+    const result = await verifyHomologationDatabase();
+    console.info(JSON.stringify(result, null, 2));
+  });
 }

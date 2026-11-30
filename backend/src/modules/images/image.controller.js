@@ -1,15 +1,16 @@
 import { requireIdempotencyKey } from '../../shared/http/idempotency.js';
+import { pipeline } from 'node:stream/promises';
 
 export const createImageController = ({ service }) => ({
   list: async (request, response) => {
     const result = await service.list(request.auth, request.validated.params.id);
     response.json({ data: result });
   },
-  upload: async (request, response) => {
+  upload: async (request, response, file) => {
     const result = await service.upload(
       request,
       request.validated.params.id,
-      request.file,
+      file,
       request.validated.body,
       requireIdempotencyKey(request),
     );
@@ -28,8 +29,8 @@ export const createImageController = ({ service }) => ({
         'content-disposition': `inline; filename="${result.fileName}"`,
         'cache-control': 'private, no-store',
         'x-content-type-options': 'nosniff',
-      })
-      .send(result.body);
+      });
+    await pipeline(result.stream, response);
   },
   remove: async (request, response) => {
     const result = await service.remove(

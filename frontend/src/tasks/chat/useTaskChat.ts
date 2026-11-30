@@ -81,7 +81,7 @@ export function useTaskChat(taskId: string, enabled = true): UseTaskChatResult {
   const [conversation, setConversation] = useState<ChatConversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pendingMessage, setPendingMessage] = useState<PendingChatMessage | null>(null);
-  const [loading, setLoading] = useState<boolean>(Boolean(enabled && taskId));
+  const [loading, setLoading] = useState<boolean>(Boolean(enabled && taskId && currentUserId));
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState<boolean>(false);
@@ -92,6 +92,21 @@ export function useTaskChat(taskId: string, enabled = true): UseTaskChatResult {
     hasMore: false,
     totalCount: 0,
   });
+  const [scope, setScope] = useState({ taskId, enabled, currentUserId, request });
+
+  if (scope.taskId !== taskId || scope.enabled !== enabled ||
+      scope.currentUserId !== currentUserId || scope.request !== request) {
+    setScope({ taskId, enabled, currentUserId, request });
+    setConversation(null);
+    setMessages([]);
+    setPendingMessage(null);
+    setPagination({ limit: 50, cursor: null, hasMore: false, totalCount: 0 });
+    setLoading(Boolean(enabled && taskId && currentUserId));
+    setLoadingMore(false);
+    setError(null);
+    setForbidden(false);
+    setChatNotInitialized(false);
+  }
 
   const chatKey = `${taskId ?? ''}:${enabled ? '1' : '0'}:${currentUserId ?? ''}`;
   const [prevChatKey, setPrevChatKey] = useState(chatKey);
@@ -115,90 +130,75 @@ export function useTaskChat(taskId: string, enabled = true): UseTaskChatResult {
     messagesRef.current = messages;
   }, [messages]);
 
-  // Limpeza de estado atômica (usada em logout, troca de tarefa ou perda de autorização)
-  const wipeState = useCallback(() => {
-    sequenceRef.current++;
-    setConversation(null);
-    setMessages([]);
-    setPendingMessage(null);
-    setPagination({ limit: 50, cursor: null, hasMore: false, totalCount: 0 });
-    setLoading(false);
-    setLoadingMore(false);
-    setError(null);
-    setForbidden(false);
-    setChatNotInitialized(false);
-  }, []);
-
-  const loadInitial = useCallback(async () => {
-    if (!taskId || !enabled || !currentUserId) {
-      wipeState();
-      return;
-    }
-
+  const loadInitial = useCallback(() => {
+    if (!taskId || !enabled || !currentUserId) return Promise.resolve();
     const currentSeq = ++sequenceRef.current;
+
+    return fetchTaskConversation(request, taskId)
+      .then(async (conv) => {
+        if (sequenceRef.current !== currentSeq) return;
+        setConversation(conv);
+
+        const msgsResponse = await fetchTaskMessages(request, taskId, { limit: 50 });
+        if (sequenceRef.current !== currentSeq) return;
+
+        setMessages((prev) => {
+          // Preserva mensagens locais PENDING ainda não reconciliadas pelo backend
+          const pendingToKeep = prev.filter(
+            (m) =>
+              m.status === 'PENDING' &&
+              !msgsResponse.items.some(
+                (pub) => pub.id === m.id || (m.clientMessageId && pub.clientMessageId === m.clientMessageId),
+              ),
+          );
+          return sortMessagesBySequence([...msgsResponse.items, ...pendingToKeep]);
+        });
+        setPagination(msgsResponse.pagination);
+      })
+      .catch((err) => {
+        if (sequenceRef.current !== currentSeq) return;
+
+        if (err instanceof ChatApiError) {
+          if (err.status === 403) {
+            setForbidden(true);
+            setMessages([]);
+            setConversation(null);
+            setError('Acesso restrito. Você não possui autorização para acessar o chat desta tarefa.');
+          } else if (err.status === 401) {
+            setMessages([]);
+            setConversation(null);
+            setError('Sessão expirada. Faça login novamente.');
+          } else if (err.status === 404) {
+            if (err.code === 'CHAT_NOT_INITIALIZED') {
+              setChatNotInitialized(true);
+              setError('Chat não inicializado ou indisponível para esta tarefa.');
+            } else {
+              setChatNotInitialized(false);
+              setError('Conversa indisponível para esta tarefa.');
+            }
+            setMessages([]);
+            setConversation(null);
+          } else {
+            setError(err.message || 'Erro ao carregar o chat da tarefa.');
+          }
+        } else {
+          const msg = err instanceof Error ? err.message : 'Falha na comunicação com o servidor.';
+          setError(msg);
+        }
+      })
+      .finally(() => {
+        if (sequenceRef.current === currentSeq) setLoading(false);
+      });
+  }, [taskId, enabled, currentUserId, request]);
+
+  const refetch = useCallback(() => {
+    if (!taskId || !enabled || !currentUserId) return Promise.resolve();
     setLoading(true);
     setError(null);
     setForbidden(false);
     setChatNotInitialized(false);
-
-    try {
-      // 1. Consulta metadados da conversa
-      const conv = await fetchTaskConversation(request, taskId);
-      if (sequenceRef.current !== currentSeq) return;
-      setConversation(conv);
-
-      // 2. Consulta página inicial de mensagens (limit 50)
-      const msgsResponse = await fetchTaskMessages(request, taskId, { limit: 50 });
-      if (sequenceRef.current !== currentSeq) return;
-
-      setMessages((prev) => {
-        // Preserva mensagens locais PENDING ainda não reconciliadas pelo backend
-        const pendingToKeep = prev.filter(
-          (m) =>
-            m.status === 'PENDING' &&
-            !msgsResponse.items.some(
-              (pub) => pub.id === m.id || (m.clientMessageId && pub.clientMessageId === m.clientMessageId),
-            ),
-        );
-        return sortMessagesBySequence([...msgsResponse.items, ...pendingToKeep]);
-      });
-      setPagination(msgsResponse.pagination);
-    } catch (err) {
-      if (sequenceRef.current !== currentSeq) return;
-
-      if (err instanceof ChatApiError) {
-        if (err.status === 403) {
-          setForbidden(true);
-          setMessages([]);
-          setConversation(null);
-          setError('Acesso restrito. Você não possui autorização para acessar o chat desta tarefa.');
-        } else if (err.status === 401) {
-          setMessages([]);
-          setConversation(null);
-          setError('Sessão expirada. Faça login novamente.');
-        } else if (err.status === 404) {
-          if (err.code === 'CHAT_NOT_INITIALIZED') {
-            setChatNotInitialized(true);
-            setError('Chat não inicializado ou indisponível para esta tarefa.');
-          } else {
-            setChatNotInitialized(false);
-            setError('Conversa indisponível para esta tarefa.');
-          }
-          setMessages([]);
-          setConversation(null);
-        } else {
-          setError(err.message || 'Erro ao carregar o chat da tarefa.');
-        }
-      } else {
-        const msg = err instanceof Error ? err.message : 'Falha na comunicação com o servidor.';
-        setError(msg);
-      }
-    } finally {
-      if (sequenceRef.current === currentSeq) {
-        setLoading(false);
-      }
-    }
-  }, [taskId, enabled, currentUserId, request, wipeState]);
+    return loadInitial();
+  }, [taskId, enabled, currentUserId, loadInitial]);
 
   // Efeito disparado na montagem ou alteração de taskId, enabled ou currentUserId
   useEffect(() => {
@@ -378,6 +378,6 @@ export function useTaskChat(taskId: string, enabled = true): UseTaskChatResult {
     onMessageSent,
     syncNewMessages,
     loadMore,
-    refetch: loadInitial,
+    refetch,
   };
 }

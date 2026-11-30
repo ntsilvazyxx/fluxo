@@ -1,0 +1,37 @@
+# S04 — Segurança de anexos de tarefas e imagens
+
+## Limites iniciais de homologação
+
+Os valores abaixo precisam de aceite do responsável pelo fluxo para uso em produção. Configurar os mesmos valores em todas as réplicas, com relógios sincronizados. As variáveis antigas de tamanho, timeout e duração de staging de anexos foram substituídas pelas variáveis `TASK_FILE_*` correspondentes.
+
+| Controle | Configuração e contabilização |
+|---|---|
+| Por arquivo | `TASK_FILE_ATTACHMENT_MAX_BYTES` 20 MiB e `TASK_FILE_IMAGE_MAX_BYTES` 10 MiB. O parser e a escrita em fluxo limitam os bytes recebidos. O corpo multipart tem margem de 16 KiB para cabeçalhos, delimitadores e campos. Cada pedido aceita um arquivo. Staging não aceita campos adicionais. A galeria aceita o campo de versão. |
+| Prazo e concorrência | `TASK_FILE_RECEIVE_TIMEOUT_MS` 120.000, `TASK_FILE_SCAN_TIMEOUT_MS` 30.000, `TASK_FILE_USER_RECEIVERS` 2, `TASK_FILE_INSTANCE_RECEIVERS` 4 e `TASK_FILE_SCANNERS` 2. Recebimentos por usuário e inspeções são controlados no banco. O limite por instância abrange as duas rotas de upload. |
+| Staging compartilhado | `TASK_FILE_GLOBAL_STAGING_BYTES` 512 MiB. Por usuário, `TASK_FILE_USER_STAGING_COUNT` 10 e `TASK_FILE_USER_STAGING_BYTES` 100 MiB. Inclui anexos, imagens, recebimentos, inspeções, arquivos aprovados em staging e limpeza pendente. A reserva começa pelo tamanho máximo da rota e passa a contar o tamanho real após inspeção. O staging aprovado expira em `TASK_FILE_STAGING_TTL_MINUTES`, inicialmente 60. |
+| Cota lógica | `TASK_FILE_TASK_COUNT` 20 e `TASK_FILE_TASK_BYTES` 200 MiB por tarefa, incluindo ciclos anteriores. `TASK_FILE_USER_BYTES` 1 GiB por autor, em todas as tarefas. Todos os anexos e imagens vinculados e sem exclusão lógica contam, inclusive legados pendentes. A galeria conserva o limite de 10 imagens ativas por ciclo. Staging tem cotas próprias e entra na cota lógica da tarefa apenas ao ser associado. |
+| Cota física | Provisionar `TASK_FILE_PHYSICAL_BYTES` e `TASK_FILE_PHYSICAL_MARGIN_BYTES` a partir da capacidade medida e informar `TASK_FILE_LEGACY_BYTES` a partir do inventário. O cálculo inclui reservas e objetos novos, inclusive após exclusão lógica, mais o inventário de legado e a margem. O espaço livre do volume também é verificado conservadoramente. Limpeza libera a reserva só após remoção física. A remoção lógica libera a cota lógica e mantém a ocupação física. |
+
+Usar `ATTACHMENT_STORAGE_PATH` em volume privado compartilhado entre réplicas, com subdiretório `s04` e arquivo marcador `.seaf-task-files-volume` cujo conteúdo corresponde a `TASK_FILE_VOLUME_ID`. A política física ausente ou inválida ou a falta do volume impede novos envios. O volume precisa preservar a persistência e a semântica de escrita exclusiva esperadas pela aplicação. A conta do serviço deve ter acesso exclusivo de escrita à área nova. O proxy serve apenas conteúdo público do frontend, com limites e prazos alinhados aos do backend. Dimensionar a área temporária do ClamAV e impor limite de disco no host, além dos limites de inspeção e processos configurados no aplicativo.
+
+## Publicação e recuperação de falhas
+
+Uma transação registra a reserva antes da primeira escrita. O arquivo recebe chave interna exclusiva no mesmo local privado que será usado para leitura. A aprovação exige análise estrutural, resposta conclusiva do ClamAV e conferência de tamanho e SHA-256 após a inspeção. A publicação verifica novamente os bytes. A operação grava o estado publicado e os metadados da tarefa conjuntamente, sem promoção posterior no filesystem. O download exige autorização, estado publicado e nova conferência no descritor usado para transmitir o conteúdo. Leituras não servem conteúdo em cache.
+
+Timeout, desconexão, formato inválido, resultado inconclusivo ou falha ao persistir staging levam à limpeza. `DELETE /api/v1/task-uploads/staged/:id` cancela staging do próprio usuário. Uma associação recusada pode deixar staging aprovado disponível até o cancelamento ou TTL. A galeria descarta a reserva nova se a publicação falhar. As reservas de recebimento e inspeção têm uma janela de recuperação adicional de 60 segundos. O reconciliador remove temporários vencidos e repete falhas de remoção. Em objeto publicado ausente, mantém a cobrança, registra ocorrência e impede a entrega. A restauração exige os bytes originais, identificados pelo checksum, e verificação do volume correto.
+
+O ledger tem uma linha de bloqueio global para serializar reservas e publicações. Instâncias só podem gravar após reservar e abrir o objeto de forma exclusiva. O scanner roda fora da transação. A conferência de integridade antes de associar usa I/O dentro da transação e pode recusar uma associação se o volume estiver lento. Medir a latência e a contenção dessa etapa na carga prevista.
+
+## Legado e implantação, sujeitos à aprovação operacional
+
+1. Inventariar separadamente anexos, imagens, staging legado, arquivos fisicamente presentes e metadados sem arquivo, incluindo exclusões lógicas. Medir ocupação e margem. Guardar o relatório em acesso restrito com identificadores, estado e totais. Sem inspeção, o estado é pendente e o download é bloqueado.
+2. Aprovar o lote, operador, capacidade temporária e destino de quarentena antes de qualquer inspeção dos legados. Verificar bytes e tamanho de cada item. Propor registro individual de aprovação com cópia dos mesmos bytes para a área imutável e troca transacional do vínculo. Ajustar a contabilização de legado somente após conciliar as duas cópias. Tratar ameaça, resultado inconclusivo, divergência e ausência como pendências de segurança, preservando o original para decisão institucional. Esta entrega não contém rotina de inspeção em lote nem de exclusão física de legados ou publicados.
+3. Em janela autorizada, suspender uploads e parar processos antigos que escrevem nesse armazenamento. Fazer backup do banco e volumes, preparar ACLs, marcador, cotas e ClamAV com assinaturas atualizadas. Aplicar a migração aditiva em homologação, gerar o Prisma Client e conduzir a validação abaixo. A campanha antiga de integração usa lista fechada de migrações. Preparar alvo segregado e atualizar as fixtures antigas para as opções de armazenamento e scanner do S04 após autorização.
+4. Em caso de rollback, manter suspensas as rotas de anexos e imagens até uma versão corrigida. Verificar separadamente os objetos do ledger e os legados antes de reabrir o tráfego.
+
+## Homologação isolada
+
+- Usar MariaDB e volume descartáveis, duas instâncias da API, perfis e tarefas fictícios e ClamAV segregado. Confirmar que cada instância usa o mesmo volume e que o proxy não serve arquivos diretamente.
+- Com arquivos inofensivos, conferir limites exatos, upload chunked, tempo de recebimento, desconexão, limites combinados de imagens e anexos, exclusão lógica com retenção e corrida entre conexões independentes.
+- Confirmar que o scanner identifica um arquivo efetivamente inspecionado e reprova timeout, indisponibilidade e inspeção parcial. Usar resultados sintetizados ou o procedimento de teste aprovado pela infraestrutura para o ambiente isolado.
+- Interromper deliberadamente uma instância isolada em recebimento, inspeção e associação. Verificar cobrança, reconciliação, preservação de legados, falhas de volume e disponibilidade após restauração. Assegurar que exceções não contenham caminhos internos nem dados do arquivo.

@@ -34,12 +34,15 @@ const zipCentralDirectory = async (handle) => {
 };
 
 const enumerateZipEntries = async (handle, eocd) => {
+  if (eocd.totalEntries > MAX_ZIP_ENTRIES || eocd.centralOffset + eocd.centralSize !== eocd.endOfCentralOffset) {
+    throw new AppError(422, 'ATTACHMENT_INVALID_ZIP', 'Estrutura ou quantidade de entradas do ZIP inválida.');
+  }
   const entries = [];
   const entryBuffer = Buffer.alloc(46);
   let offset = eocd.centralOffset;
   const end = eocd.endOfCentralOffset;
   while (offset >= 0 && offset < end && entries.length < eocd.totalEntries && entries.length < MAX_ZIP_ENTRIES) {
-    await handle.read(entryBuffer, 0, 46, offset);
+    if (end - offset < 46 || (await handle.read(entryBuffer, 0, 46, offset)).bytesRead !== 46) break;
     const signature = entryBuffer.subarray(0, 4);
     if (!signature.equals(Buffer.from('PK\x01\x02'))) break;
     const nameLength = entryBuffer.readUInt16LE(28);
@@ -48,11 +51,15 @@ const enumerateZipEntries = async (handle, eocd) => {
     const compressedSize = entryBuffer.readUInt32LE(20);
     const uncompressedSize = entryBuffer.readUInt32LE(24);
     const localHeaderOffset = entryBuffer.readUInt32LE(42);
+    if (offset + 46 + nameLength + extraLength + commentLength > end) break;
     const nameBuffer = Buffer.alloc(nameLength);
     await handle.read(nameBuffer, 0, nameLength, offset + 46);
     const name = nameBuffer.toString('utf8');
     entries.push({ name, compressedSize, uncompressedSize, localHeaderOffset });
     offset += 46 + nameLength + extraLength + commentLength;
+  }
+  if (entries.length !== eocd.totalEntries || offset !== end) {
+    throw new AppError(422, 'ATTACHMENT_INVALID_ZIP', 'A inspeção das entradas do ZIP não pôde ser concluída.');
   }
   return entries;
 };
@@ -118,6 +125,12 @@ const validatePdfStructure = async (filePath) => {
 
 export async function inspectAttachment(file) {
   if (!file?.path || !file.size) throw new AppError(400, 'ATTACHMENT_REQUIRED', 'Selecione um anexo válido.');
+  if (!file.originalname || [...file.originalname].some((character) => {
+    const code = character.charCodeAt(0);
+    return code < 32 || code === 127;
+  })) {
+    throw new AppError(422, 'ATTACHMENT_INVALID_NAME', 'O nome do arquivo é inválido.');
+  }
   const extension = path.extname(file.originalname ?? '').toLowerCase(); const expected = allowed.get(extension);
   if (!expected) throw new AppError(422, 'ATTACHMENT_EXTENSION_NOT_ALLOWED', 'Formato de anexo não permitido.');
   const prefix = await readPrefix(file.path);

@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { useAuth } from '../auth/AuthContext.tsx';
 
@@ -27,24 +28,52 @@ export interface ImageGalleryPanelProps {
   initialExpanded?: boolean;
 }
 
-export function ImageGalleryPanel({
+type GalleryImage = {
+  id: string;
+  originalName?: string;
+  url?: string;
+  uploadedBy: { name: string };
+  createdAt: string;
+  cycleNumber: number;
+  isCurrentCycle: boolean;
+  canDelete: boolean;
+  verificationStatus?: 'PENDING' | 'VERIFIED';
+};
+type ReadBatch = { controller: AbortController; urls: Set<string>; downloads: Map<string, number> };
+const denied = (status: number) => status === 401 || status === 403 || status === 404;
+const revokedAccessMessage = 'Você não tem mais acesso às imagens desta tarefa.';
+const revokeAll = (urls: Set<string>) => {
+  urls.forEach((url) => URL.revokeObjectURL(url));
+  urls.clear();
+};
+
+export function ImageGalleryPanel(props: ImageGalleryPanelProps) {
+  const { status, sessionId, user } = useAuth();
+  if (status !== 'authenticated' || !sessionId || !user) return null;
+  return <SessionImageGallery key={JSON.stringify([sessionId, user.id, props.taskId])} {...props} />;
+}
+
+function SessionImageGallery({
   taskId,
   cycleVersion,
   initialExpanded = false,
 }: ImageGalleryPanelProps) {
   const { request, upload } = useAuth();
-  const [items, setItems] = useState<any[]>([]);
+  const [items, setItems] = useState<GalleryImage[]>([]);
   const [permissions, setPermissions] = useState({ canUpload: false, maxActiveImages: 10 });
-  const [files, setFiles] = useState<any[]>([]);
+  const [files, setFiles] = useState<{ file: File; preview: string }[]>([]);
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [expanded, setExpanded] = useState<any>(null);
-  const [removing, setRemoving] = useState<any>(null);
+  const [expanded, setExpanded] = useState<GalleryImage | null>(null);
+  const [removing, setRemoving] = useState<GalleryImage | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const [reason, setReason] = useState('');
   const [isOpen, setIsOpen] = useState(initialExpanded);
 
-  const objectUrls = useRef<Set<string>>(new Set());
+  const lifetime = useRef<AbortController | null>(null);
+  const readBatch = useRef<ReadBatch | null>(null);
+  const previewUrls = useRef(new Set<string>());
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   const activeCurrent = useMemo(
@@ -123,41 +152,155 @@ export function ImageGalleryPanel({
     };
   }, [expanded, removing, hasPrevious, hasNext, goToPrevious, goToNext]);
 
-  const load = useCallback(async () => {
-    const previousUrls = [...objectUrls.current];
-    const response = await request(`/tasks/${taskId}/images`);
-    const json = await response.json();
-    if (!response.ok) throw new Error(messageFrom(json, 'Não foi possível carregar as imagens.'));
-    const loaded = await Promise.all(
-      json.data.images.map(async (image: any) => {
-        const content = await request(`/images/${image.id}/content`);
-        if (!content.ok) return image;
-        const url = URL.createObjectURL(await content.blob());
-        objectUrls.current.add(url);
-        return { ...image, url };
-      }),
-    );
-    previousUrls.forEach((url) => {
+  const stopReads = useCallback(() => {
+    const batch = readBatch.current;
+    readBatch.current = null;
+    if (!batch) return;
+    batch.controller.abort();
+    revokeAll(batch.urls);
+    batch.downloads.forEach((timer, url) => {
+      window.clearTimeout(timer);
       URL.revokeObjectURL(url);
-      objectUrls.current.delete(url);
     });
-    setItems(loaded);
-    setPermissions(json.data.permissions);
-  }, [request, taskId]);
+    batch.downloads.clear();
+  }, []);
+
+  const clearGallery = useCallback(() => {
+    stopReads();
+    setItems([]);
+    setExpanded(null);
+    setRemoving(null);
+    setDownloading(false);
+    setPermissions({ canUpload: false, maxActiveImages: 10 });
+  }, [stopReads]);
+
+  const clearPrivateView = useCallback(() => {
+    clearGallery();
+    revokeAll(previewUrls.current);
+    setFiles([]);
+    setProgress({});
+  }, [clearGallery]);
+
+  const load = useCallback(async (owner: AbortController) => {
+    if (owner.signal.aborted || lifetime.current !== owner) return;
+    clearGallery();
+    const batch: ReadBatch = { controller: new AbortController(), urls: new Set(), downloads: new Map() };
+    readBatch.current = batch;
+    const { signal } = batch.controller;
+    const options = { signal, cache: 'no-store' as const };
+    const rejectAccess = () => {
+      clearPrivateView();
+      setMessage(revokedAccessMessage);
+    };
+    try {
+      const response = await request(`/tasks/${taskId}/images`, options);
+      if (signal.aborted) return;
+      if (denied(response.status)) { rejectAccess(); return; }
+      const json = await response.json();
+      if (signal.aborted) return;
+      if (!response.ok) throw new Error(messageFrom(json, 'Não foi possível carregar as imagens.'));
+      const loaded = await Promise.all(
+        (json.data.images as GalleryImage[]).map(async (image) => {
+          if (image.verificationStatus === 'PENDING' || signal.aborted) return image;
+          const content = await request(`/images/${image.id}/content`, options);
+          if (signal.aborted) return image;
+          if (denied(content.status)) { rejectAccess(); return image; }
+          if (!content.ok) return image;
+          const blob = await content.blob();
+          if (signal.aborted) return image;
+          const url = URL.createObjectURL(blob);
+          if (signal.aborted) { URL.revokeObjectURL(url); return image; }
+          batch.urls.add(url);
+          return { ...image, url };
+        }),
+      );
+      if (signal.aborted) return;
+      setItems(loaded);
+      setPermissions(json.data.permissions);
+    } catch (error) {
+      if (signal.aborted) return;
+      clearGallery();
+      setMessage(error instanceof Error ? error.message : 'Não foi possível carregar as imagens.');
+    }
+  }, [clearGallery, clearPrivateView, request, taskId]);
 
   useEffect(() => {
-    const urls = objectUrls.current;
-    load().catch((error) => setMessage(error.message));
-    return () => {
-      urls.forEach((url) => URL.revokeObjectURL(url));
-      urls.clear();
+    const dispose = () => {
+      lifetime.current?.abort();
+      lifetime.current = null;
+      stopReads();
+      revokeAll(previewUrls.current);
     };
-  }, [load, cycleVersion]);
+    const start = () => {
+      const owner = new AbortController();
+      lifetime.current = owner;
+      void Promise.resolve().then(() => {
+        if (owner.signal.aborted) return;
+        setBusy(false);
+        setFiles([]);
+        setProgress({});
+        return load(owner);
+      });
+    };
+    const hide = () => {
+      // Commit the empty view before the browser can retain a page snapshot.
+      dispose();
+      flushSync(() => {
+        clearPrivateView();
+        setBusy(false);
+        setReason('');
+        setMessage('');
+      });
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      hide();
+      start();
+    };
+    start();
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', restore);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', restore);
+      dispose();
+    };
+  }, [clearPrivateView, load, stopReads, cycleVersion]);
 
-  useEffect(
-    () => () => files.forEach((file) => URL.revokeObjectURL(file.preview)),
-    [files],
-  );
+  const download = async (image: GalleryImage) => {
+    const batch = readBatch.current;
+    if (!batch || downloading) return;
+    const { signal } = batch.controller;
+    setDownloading(true);
+    try {
+      const response = await request(`/images/${image.id}/content`, { cache: 'no-store', signal });
+      if (signal.aborted) return;
+      if (denied(response.status)) {
+        clearPrivateView();
+        setMessage(revokedAccessMessage);
+        return;
+      }
+      if (!response.ok) throw new Error('Não foi possível baixar a imagem.');
+      const blob = await response.blob();
+      if (signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      if (signal.aborted) { URL.revokeObjectURL(url); return; }
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = image.originalName || `imagem-${image.id}.jpg`;
+      batch.downloads.set(url, window.setTimeout(() => {
+        batch.downloads.delete(url);
+        URL.revokeObjectURL(url);
+      }, 1500));
+      document.body.appendChild(link);
+      try { link.click(); }
+      finally { link.remove(); }
+    } catch (error) {
+      if (!signal.aborted) setMessage(error instanceof Error ? error.message : 'Não foi possível baixar a imagem.');
+    } finally {
+      if (!signal.aborted) setDownloading(false);
+    }
+  };
 
   const selectFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
@@ -175,12 +318,18 @@ export function ImageGalleryPanel({
       event.target.value = '';
       return;
     }
-    files.forEach((file) => URL.revokeObjectURL(file.preview));
-    setFiles(selected.map((file) => ({ file, preview: URL.createObjectURL(file) })));
+    revokeAll(previewUrls.current);
+    setFiles(selected.map((file) => {
+      const preview = URL.createObjectURL(file);
+      previewUrls.current.add(preview);
+      return { file, preview };
+    }));
     setMessage('');
   };
 
   const sendFiles = async () => {
+    const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) return;
     setBusy(true);
     setMessage('');
     try {
@@ -190,43 +339,48 @@ export function ImageGalleryPanel({
         form.append('expectedVersion', String(cycleVersion));
         const response = await upload(`/tasks/${taskId}/images`, form, {
           headers: { 'idempotency-key': idempotencyKey() },
-          onProgress: (value: number) =>
-            setProgress((current) => ({ ...current, [selected.file.name]: value })),
+          onProgress: (value: number) => {
+            if (!owner.signal.aborted) setProgress((current) => ({ ...current, [selected.file.name]: value }));
+          },
         });
         const json = await response.json();
+        if (owner.signal.aborted) return;
         if (!response.ok) throw new Error(messageFrom(json, 'Não foi possível enviar a imagem.'));
       }
-      files.forEach((file) => URL.revokeObjectURL(file.preview));
+      revokeAll(previewUrls.current);
       setFiles([]);
       setProgress({});
       setMessage('Imagens enviadas com segurança.');
-      await load();
+      await load(owner);
     } catch (error: any) {
-      setMessage(error.message);
+      if (!owner.signal.aborted) setMessage(error.message);
     } finally {
-      setBusy(false);
+      if (!owner.signal.aborted) setBusy(false);
     }
   };
 
   const confirmRemoval = async () => {
-    if (reason.trim().length < 5) return;
+    const owner = lifetime.current;
+    if (reason.trim().length < 5 || !removing || !owner || owner.signal.aborted) return;
     setBusy(true);
     try {
       const response = await request(`/images/${removing.id}`, {
         method: 'DELETE',
         headers: { 'idempotency-key': idempotencyKey() },
         body: JSON.stringify({ expectedVersion: cycleVersion, reason }),
+        signal: owner.signal,
       });
       const json = await response.json();
+      if (owner.signal.aborted) return;
       if (!response.ok) throw new Error(messageFrom(json, 'Não foi possível remover a imagem.'));
       setRemoving(null);
       setReason('');
       setMessage('Imagem removida do ciclo. O histórico foi preservado.');
-      await load();
+      await load(owner);
     } catch (error: any) {
-      setMessage(error.message);
+      if (!owner.signal.aborted) setMessage(error.message);
     } finally {
-      setBusy(false);
+      if (!owner.signal.aborted) setBusy(false);
     }
   };
 
@@ -388,16 +542,16 @@ export function ImageGalleryPanel({
                     </p>
                     <div className="mt-2 flex items-center justify-between gap-1 border-t border-border/70 pt-1.5">
                       {item.url && (
-                        <a
-                          href={item.url}
-                          download={item.originalName || `imagem-${item.id}.jpg`}
+                        <button
+                          type="button"
+                          disabled={downloading}
                           aria-label={`Baixar imagem enviada por ${item.uploadedBy.name}`}
                           className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 hover:text-brand-900 transition-colors"
-                          onClick={(e) => e.stopPropagation()}
+                          onClick={() => void download(item)}
                         >
                           <Download size={13} />
                           <span>Baixar</span>
-                        </a>
+                        </button>
                       )}
                       {item.canDelete && (
                         <button
@@ -431,15 +585,18 @@ export function ImageGalleryPanel({
           <div className="relative flex flex-col items-center max-w-full max-h-full">
             <div className="absolute top-2 right-2 sm:-top-10 sm:right-0 flex items-center gap-2 z-10">
               {expanded.url && (
-                <a
-                  href={expanded.url}
-                  download={expanded.originalName || `imagem-${expanded.id}.jpg`}
+                <button
+                  type="button"
+                  disabled={downloading}
                   aria-label="Baixar imagem ampliada"
                   className="grid size-9 place-items-center rounded-full bg-white/90 text-brand-900 shadow-md hover:bg-white transition-colors"
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void download(expanded);
+                  }}
                 >
                   <Download size={18} />
-                </a>
+                </button>
               )}
               <button
                 type="button"

@@ -106,7 +106,7 @@ export function TaskDetailModal({
 
   // Estado do Chat da tarefa
   const [isChatOpen, setIsChatOpen] = useState(false);
-  const [chatTriggerElement, setChatTriggerElement] = useState<HTMLElement | null>(null);
+  const chatButtonRef = useRef<HTMLButtonElement | null>(null);
 
   // Anexos de execução
   const [executionFiles, setExecutionFiles] = useState<File[]>([]);
@@ -558,13 +558,11 @@ export function TaskDetailModal({
 
           <div className="flex items-center gap-2 shrink-0">
             <button
+              ref={chatButtonRef}
               type="button"
               aria-label="Abrir chat da tarefa"
               title="Abrir chat da tarefa"
-              onClick={(event) => {
-                setChatTriggerElement(event.currentTarget);
-                setIsChatOpen(true);
-              }}
+              onClick={() => setIsChatOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/80 px-2.5 py-1.5 text-xs font-semibold text-brand-700 shadow-2xs hover:bg-brand-100 transition-colors focus-visible:outline-2 focus-visible:outline-brand-700 cursor-pointer"
             >
               <MessageSquare size={15} />
@@ -1877,11 +1875,13 @@ export function TaskDetailModal({
       {isChatOpen && task && (
         <TaskChatPanel
           isOpen={isChatOpen}
-          onClose={() => setIsChatOpen(false)}
+          onClose={() => {
+            setIsChatOpen(false);
+            chatButtonRef.current?.focus();
+          }}
           taskId={task.id}
           taskPublicNumber={task.publicNumber}
           taskTitle={currentCycle?.title || task.title}
-          triggerElement={chatTriggerElement}
         />
       )}
     </div>

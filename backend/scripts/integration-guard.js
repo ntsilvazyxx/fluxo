@@ -18,7 +18,8 @@ export const MIGRATION_NAMES = [
   '20261122020000_add_task_chat_module',
   '20261123010000_add_chat_attachment_staging',
 ];
-const fail = (message) => { throw new Error(`Integração bloqueada: ${message}`); };
+export class IntegrationGuardError extends Error {}
+const fail = (message) => { throw new IntegrationGuardError(`Integração bloqueada: ${message}`); };
 const forbiddenDatabaseNames = (probeId) => [
   `test_${probeId}`,
   `seaf_guard_unauthorized_${probeId}`,
@@ -45,12 +46,12 @@ function mariaDbErrorNumber(error) {
 }
 
 async function probeDatabaseUrl(databaseUrl, databaseName) {
-  const [{ default: mariadb }, { parseDatabaseUrl }] = await Promise.all([
+  const [{ default: mariadb }, { buildDatabaseConnection }] = await Promise.all([
     import('mariadb'),
-    import('../src/infrastructure/database/prisma.js'),
+    import('../src/infrastructure/database/connection-policy.js'),
   ]);
   const connection = await mariadb.createConnection({
-    ...parseDatabaseUrl(databaseUrl),
+    ...buildDatabaseConnection(databaseUrl),
     connectTimeout: 5_000,
   });
   try {

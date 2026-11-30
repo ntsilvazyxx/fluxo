@@ -1,14 +1,11 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { createOutboxService } from './outbox.service.js';
 import { createReminderScheduler } from './outbox.scheduler.js';
-
-const wait = (ms) => new Promise((resolve) => {
-  const timer = setTimeout(resolve, ms);
-  timer.unref();
-});
 
 export const createOutboxWorker = ({ prisma, emailSender, config, reminderScheduler = createReminderScheduler({ prisma }) }) => {
   const service = createOutboxService({ emailSender, config });
   let running = false;
+  let sleep;
 
   const processOne = async () => {
     const event = await service.claimEvent(prisma);
@@ -18,8 +15,11 @@ export const createOutboxWorker = ({ prisma, emailSender, config, reminderSchedu
       await service.processEvent(prisma, event);
       await service.completeEvent(prisma, event.id, true);
       return true;
-    } catch (error) {
-      await service.completeEvent(prisma, event.id, false, error.message);
+    } catch {
+      const message = event.eventType === 'PASSWORD_RESET_REQUESTED'
+        ? 'Falha na entrega de recuperação.'
+        : 'Falha no processamento do evento.';
+      await service.completeEvent(prisma, event.id, false, message);
       return true;
     }
   };
@@ -31,32 +31,35 @@ export const createOutboxWorker = ({ prisma, emailSender, config, reminderSchedu
     }
   };
 
-  const runOnce = async ({ scheduleReminders = true } = {}) => {
+  const runOnce = async ({ scheduleReminders = true, canWork = async () => true } = {}) => {
+    if (!await canWork()) return;
     await recover();
-    if (scheduleReminders) await reminderScheduler.scheduleDeadlineReminders();
-    let processed = true;
-    while (processed) {
-      processed = await processOne();
-    }
+    if (scheduleReminders && await canWork()) await reminderScheduler.scheduleDeadlineReminders();
+    while (await canWork() && await processOne()) { /* Continue draining eligible events. */ }
   };
 
-  const start = async (intervalMs = 60_000) => {
+  const start = async (intervalMs = 60_000, isDatabaseReady = async () => true) => {
     if (running) return;
     running = true;
     console.info('[OUTBOX] Worker iniciado.');
     while (running) {
       try {
-        await runOnce();
-      } catch (error) {
-        console.error(JSON.stringify({ event: 'outbox_loop_error', type: error.name ?? 'Error' }));
+        await runOnce({ canWork: async () => running && await isDatabaseReady() && running });
+      } catch {
+        console.error(JSON.stringify({ event: 'outbox_loop_error' }));
       }
-      await wait(intervalMs);
+      if (running) {
+        sleep = new AbortController();
+        try { await wait(intervalMs, undefined, { signal: sleep.signal, ref: false }); }
+        catch (error) { if (error.name !== 'AbortError') throw error; }
+      }
     }
     console.info('[OUTBOX] Worker parado.');
   };
 
   const stop = () => {
     running = false;
+    sleep?.abort();
   };
 
   return { start, stop, runOnce };

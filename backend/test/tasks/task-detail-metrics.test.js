@@ -26,7 +26,10 @@ function database(data) {
   let query;
   return { get query() { return query; }, task: { findFirst: async (args) => { query = args; return data; }, findMany: async () => [] },
     auditEvent: { findMany: async () => [] },
-    userSession: { findFirst: async () => ({ id: 'session', user: { id: 'user', role: { code: 'SECRETARY' } } }) } };
+    userSession: { findFirst: async () => ({
+      id: 'session', expiresAt: new Date(Date.now() + 3600_000), lastActivityAt: new Date(),
+      user: { id: 'user', role: { code: 'SECRETARY' } },
+    }) } };
 }
 describe('detalhe e histórico com políticas de tempo distintas, sem banco', () => {
   it('serializa HTTP 200 após aceite sem calendário e pausa aberta, sem alterar os prazos', async () => {

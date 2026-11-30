@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto';
 
-import { lockTaskAggregate } from '../../infrastructure/database/transaction.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import { executeIdempotent } from '../../shared/http/idempotency.js';
 import { requireExpectedVersion } from '../tasks/task.policy.js';
-import { inspectImage, MAX_ACTIVE_IMAGES } from './image.validation.js';
+import { MAX_ACTIVE_IMAGES } from './image.validation.js';
+import { lockTaskPointer } from '../tasks/task.service.js';
 
 const missingTask = () => new AppError(404, 'TASK_NOT_FOUND', 'Tarefa nÃ£o encontrada.');
 const missingImage = () => new AppError(404, 'IMAGE_NOT_FOUND', 'Imagem nÃ£o encontrada.');
 const conflict = (code, message) => new AppError(409, code, message);
 
-const presentImage = (image, actor, currentCycleId) => ({
+const presentImage = (image, actor, currentCycleId, verified) => ({
   id: image.id,
   cycleId: image.cycleId,
   cycleNumber: image.cycle.cycleNumber,
@@ -20,6 +20,7 @@ const presentImage = (image, actor, currentCycleId) => ({
   createdAt: image.createdAt,
   uploadedBy: { id: image.uploadedBy.id, name: image.uploadedBy.name },
   isCurrentCycle: image.cycleId === currentCycleId,
+  verificationStatus: verified ? 'VERIFIED' : 'PENDING',
   canDelete:
     image.uploadedById === actor.userId &&
     image.cycleId === currentCycleId &&
@@ -59,36 +60,8 @@ async function requireVisibleTask(client, actor, taskId) {
 }
 
 async function lockCurrentCycle(client, taskId) {
-  const initial = await client.task.findFirst({
-    where: { id: taskId, deletedAt: null },
-    select: { id: true, teamId: true, parentCycleId: true, currentCycleId: true },
-  });
-  if (!initial?.currentCycleId) throw missingTask();
-
-  let parent = null;
-  if (initial.parentCycleId) {
-    parent = await client.taskCycle.findUnique({
-      where: { id: initial.parentCycleId },
-      select: { id: true, taskId: true, closedAt: true },
-    });
-    if (!parent) throw missingTask();
-    await lockTaskAggregate(client, {
-      rootTaskId: parent.taskId,
-      subtaskIds: [initial.id],
-      cycleIds: [parent.id, initial.currentCycleId],
-    });
-  } else {
-    await lockTaskAggregate(client, {
-      rootTaskId: initial.id,
-      cycleIds: [initial.currentCycleId],
-    });
-  }
-
-  const task = await client.task.findFirst({
-    where: { id: taskId, deletedAt: null },
-    select: { id: true, teamId: true, parentCycleId: true, currentCycleId: true },
-  });
-  if (!task?.currentCycleId) throw missingTask();
+  const { task, parentCycle: parent } = await lockTaskPointer(client, taskId);
+  if (task.parentCycleId && !parent) throw missingTask();
   if (parent?.closedAt) throw conflict('PARENT_CYCLE_CLOSED', 'O ciclo principal da subtarefa jÃ¡ foi encerrado.');
 
   const cycle = await client.taskCycle.findUnique({
@@ -125,7 +98,7 @@ async function findVisibleImage(client, actor, imageId) {
   return image;
 }
 
-export const createImageService = ({ prisma, storage }) => ({
+export const createImageService = ({ prisma, taskFiles }) => ({
   async list(actor, taskId) {
     const task = await requireVisibleTask(prisma, actor, taskId);
     const images = await prisma.taskImage.findMany({
@@ -143,8 +116,9 @@ export const createImageService = ({ prisma, storage }) => ({
         requests: { where: { type: 'RETURN', status: 'PENDING' }, select: { id: true } },
       },
     });
+    const approved = await taskFiles.approvedKeys(images);
     return {
-      images: images.map((image) => presentImage(image, actor, task.currentCycleId)),
+      images: images.map((image) => presentImage(image, actor, task.currentCycleId, approved.has(image.storageKey))),
       permissions: {
         canUpload:
           current?.status === 'IN_PROGRESS' &&
@@ -158,101 +132,89 @@ export const createImageService = ({ prisma, storage }) => ({
 
   async upload(request, taskId, file, input, key) {
     await requireVisibleTask(prisma, request.auth, taskId);
-    const inspected = await inspectImage(file);
     const imageId = randomUUID();
-    const keys = storage.createKeys(inspected.extension);
-    await storage.stage(keys.stagingKey, file.buffer);
+    const result = await executeIdempotent(prisma, {
+      actorId: request.auth.userId,
+      key,
+      status: 201,
+      payload: {
+        taskId,
+        expectedVersion: input.expectedVersion,
+        checksum: file.checksum,
+        sizeBytes: file.sizeBytes,
+        mimeType: file.mimeType,
+      },
+      operation: async (tx) => {
+        const { cycle, assignment } = await lockCurrentCycle(tx, taskId);
+        requireExpectedVersion(cycle, input.expectedVersion);
+        if (cycle.status !== 'IN_PROGRESS' || assignment?.userId !== request.auth.userId) {
+          throw new AppError(403, 'IMAGE_UPLOAD_FORBIDDEN', 'Somente o responsÃ¡vel atual pode enviar imagens durante a execuÃ§Ã£o.');
+        }
+        if (cycle.requests.length) {
+          throw conflict('RETURN_REQUEST_PENDING', 'NÃ£o Ã© permitido enviar imagens enquanto a devoluÃ§Ã£o estÃ¡ pendente.');
+        }
+        const activeCount = await tx.taskImage.count({
+          where: { cycleId: cycle.id, deletedAt: null },
+        });
+        if (activeCount >= MAX_ACTIVE_IMAGES) {
+          throw new AppError(422, 'IMAGE_LIMIT_REACHED', 'O ciclo jÃ¡ possui dez imagens ativas.');
+        }
 
-    try {
-      const result = await executeIdempotent(prisma, {
-        actorId: request.auth.userId,
-        key,
-        status: 201,
-        payload: {
-          taskId,
-          expectedVersion: input.expectedVersion,
-          checksum: inspected.checksum,
-          sizeBytes: inspected.sizeBytes,
-          mimeType: inspected.mimeType,
-        },
-        operation: async (tx) => {
-          const { cycle, assignment } = await lockCurrentCycle(tx, taskId);
-          requireExpectedVersion(cycle, input.expectedVersion);
-          if (cycle.status !== 'IN_PROGRESS' || assignment?.userId !== request.auth.userId) {
-            throw new AppError(403, 'IMAGE_UPLOAD_FORBIDDEN', 'Somente o responsÃ¡vel atual pode enviar imagens durante a execuÃ§Ã£o.');
-          }
-          if (cycle.requests.length) {
-            throw conflict('RETURN_REQUEST_PENDING', 'NÃ£o Ã© permitido enviar imagens enquanto a devoluÃ§Ã£o estÃ¡ pendente.');
-          }
-          const activeCount = await tx.taskImage.count({
-            where: { cycleId: cycle.id, deletedAt: null },
-          });
-          if (activeCount >= MAX_ACTIVE_IMAGES) {
-            throw new AppError(422, 'IMAGE_LIMIT_REACHED', 'O ciclo jÃ¡ possui dez imagens ativas.');
-          }
-
-          const image = await tx.taskImage.create({
-            data: {
-              id: imageId,
+        await taskFiles.publish(tx, { taskId, uploadedById: request.auth.userId, files: [file] });
+        const image = await tx.taskImage.create({
+          data: {
+            id: imageId,
+            cycleId: cycle.id,
+            uploadedById: request.auth.userId,
+            storageKey: file.storageKey,
+            mimeType: file.mimeType,
+            sizeBytes: BigInt(file.sizeBytes),
+            checksum: file.checksum,
+          },
+          include: {
+            uploadedBy: { select: { id: true, name: true } },
+            cycle: { select: { cycleNumber: true, status: true, closedAt: true } },
+          },
+        });
+        await tx.auditEvent.create({
+          data: {
+            id: randomUUID(),
+            actorId: request.auth.userId,
+            entityType: 'TaskImage',
+            entityId: image.id,
+            action: 'TASK_IMAGE_UPLOADED',
+            afterJson: {
+              taskId,
               cycleId: cycle.id,
-              uploadedById: request.auth.userId,
-              storageKey: keys.storageKey,
-              mimeType: inspected.mimeType,
-              sizeBytes: BigInt(inspected.sizeBytes),
-              checksum: inspected.checksum,
+              mimeType: file.mimeType,
+              sizeBytes: file.sizeBytes,
+              checksum: file.checksum,
             },
-            include: {
-              uploadedBy: { select: { id: true, name: true } },
-              cycle: { select: { cycleNumber: true, status: true, closedAt: true } },
-            },
-          });
-          await tx.auditEvent.create({
-            data: {
-              id: randomUUID(),
-              actorId: request.auth.userId,
-              entityType: 'TaskImage',
-              entityId: image.id,
-              action: 'TASK_IMAGE_UPLOADED',
-              afterJson: {
-                taskId,
-                cycleId: cycle.id,
-                mimeType: inspected.mimeType,
-                sizeBytes: inspected.sizeBytes,
-                checksum: inspected.checksum,
-              },
-              correlationId: request.correlationId,
-            },
-          });
-          await storage.promote(keys.stagingKey, keys.storageKey);
-          return presentImage(image, request.auth, cycle.id);
-        },
-      });
-      if (result.replayed) {
-        await Promise.allSettled([storage.remove(keys.stagingKey), storage.remove(keys.storageKey)]);
-      }
-      return result;
-    } catch (error) {
-      await Promise.allSettled([storage.remove(keys.stagingKey), storage.remove(keys.storageKey)]);
-      throw error;
+            correlationId: request.correlationId,
+          },
+        });
+        return presentImage(image, request.auth, cycle.id, true);
+      },
+    });
+    if (result.replayed) {
+      const image = await findVisibleImage(prisma, request.auth, result.body.id);
+      if (image.deletedAt) throw missingImage();
+      const handle = await taskFiles.openPublished(image);
+      await handle.close();
     }
+    return result;
   },
 
   async content(actor, imageId) {
     const image = await findVisibleImage(prisma, actor, imageId);
     if (image.deletedAt) throw missingImage();
-    try {
-      return {
-        body: await storage.read(image.storageKey),
-        mimeType: image.mimeType,
-        sizeBytes: Number(image.sizeBytes),
-        fileName: `${image.id}.${image.mimeType === 'image/jpeg' ? 'jpg' : image.mimeType.split('/')[1]}`,
-      };
-    } catch (error) {
-      if (error.code === 'ENOENT') {
-        throw new AppError(503, 'IMAGE_STORAGE_UNAVAILABLE', 'O conteÃºdo da imagem estÃ¡ temporariamente indisponÃ­vel.');
-      }
-      throw error;
-    }
+    const handle = await taskFiles.openPublished(image);
+    return {
+      stream: handle.createReadStream({ start: 0 }),
+      mimeType: image.mimeType,
+      sizeBytes: Number(image.sizeBytes),
+      fileName: `${image.id}.${image.mimeType === 'image/jpeg' ? 'jpg' : image.mimeType.split('/')[1]}`,
+    };
   },
 
   async remove(request, imageId, input, key) {

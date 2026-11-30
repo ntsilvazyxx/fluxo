@@ -30,6 +30,7 @@ Segredos pertencem ao cofre institucional ou ao arquivo local protegido por ACL;
 | `NODE_ENV` | `production` |
 | `PORT` | Porta interna da API; liberar somente ao proxy |
 | `DATABASE_URL` | URL `mysql://` da conta runtime no banco aprovado; caracteres especiais da senha devem ser codificados para URL |
+| `DB_TRANSPORT`, `DB_TLS_CA_FILE` | TLS estrito por padrão. Fornecer arquivo PEM da CA aprovada e usar a identidade do servidor na URL. Ver [S07](MARIADB-TLS-S07.md). |
 | `TEST_DATABASE_URL` | Exclusivamente `seaf_gestao_test`; não é usada pelo runtime |
 | `RUN_DATABASE_INTEGRATION` | `0` no runtime; `1` apenas no processo de teste |
 | `JWT_ACCESS_SECRET` | Segredo aleatório exclusivo de pelo menos 32 bytes; guardado em cofre |
@@ -67,10 +68,10 @@ O proxy deve:
 
 1. Confirmar commit aprovado e ausência de segredos/backups na release. Fazer snapshot de configuração protegida e backup consistente de banco + imagens. Pausar gravações e o worker durante o snapshot quando não houver estratégia coordenada.
 2. Em homologação separada, executar `npm.cmd ci`, gerar o Prisma Client, rodar as validações e produzir `frontend/dist` com `VITE_API_URL` definitivo.
-3. Conferir host, nome do banco, versão e checksums de migrações. A conta de migração executa `npm.cmd run db:migrate:deploy`; nunca `db push` ou reset. Não executar isso no banco pessoal por engano.
+3. Conferir host, nome do banco, versão e checksums de migrações. Se a release exigir DDL, aguardar a aprovação do procedimento de migração do S07. O Prisma Migrate está bloqueado e a credencial de DDL deve permanecer separada da conta runtime.
 4. Executar `npm.cmd run db:seed` quando necessário: sincroniza somente os perfis. Não há credencial administrativa padrão. Na instalação inicial, fornecer as variáveis `SEAF_BOOTSTRAP_ADMIN_*` só no processo de bootstrap e removê-las depois.
 5. Instalar a release e configurar serviço da API (`npm.cmd start --workspace backend`) e servidor estático. Não usar `npm run dev`, `node --watch` ou Vite dev server em produção.
-6. Validar `/api/v1/health`, conexão de banco, login/refresh/logout e cookie Secure no navegador HTTPS. O health atual verifica o processo HTTP, não disponibilidade do banco, SMTP ou fila; conferir esses componentes separadamente.
+6. Validar `/api/v1/health` para liveness e `/api/v1/health/ready` para a conexão MariaDB. Validar SMTP e fila separadamente, depois login, refresh, logout e cookie Secure no navegador HTTPS.
 7. Validar perfis e escopos, upload e leitura autenticada, entrega de notificações e SMTP com contas institucionais de homologação aprovadas. Liberar tráfego somente após aceite.
 
 ## Outbox e arquivos

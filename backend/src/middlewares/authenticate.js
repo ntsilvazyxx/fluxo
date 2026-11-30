@@ -1,5 +1,6 @@
 import { AppError } from '../shared/errors/app-error.js';
 import { verifyAccessToken } from '../shared/security/tokens.js';
+import { endedSession, sessionEndReason } from '../modules/auth/session-policy.js';
 
 const unauthorized = () =>
   new AppError(401, 'AUTHENTICATION_REQUIRED', 'Entre para continuar.');
@@ -29,9 +30,9 @@ export const authenticate = ({ prisma, config }) => async (request, _response, n
       include: { user: { include: { role: true } } },
     });
 
-    if (!session) {
-      throw unauthorized();
-    }
+    if (!session || payload.role !== session.user.role.code) throw endedSession();
+    const reason = sessionEndReason(session, config, session.user.role.code);
+    if (reason) throw endedSession(reason);
 
     request.auth = {
       userId: session.user.id,

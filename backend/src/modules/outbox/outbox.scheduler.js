@@ -9,6 +9,7 @@ export const createReminderScheduler = ({ prisma }) => {
     const cycles = await prisma.taskCycle.findMany({
       where: {
         ...(taskIds ? { taskId: { in: taskIds } } : {}),
+        task: { deletedAt: null },
         closedAt: null,
         status: { in: ['PENDING', 'AWAITING_ACCEPTANCE', 'IN_PROGRESS'] },
         deadlineAt: { not: null, lte: soonThreshold },

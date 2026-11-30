@@ -1,51 +1,19 @@
 import mariadb from 'mariadb';
+import { buildDatabaseConnection, parseDatabaseUrl, runDatabaseCommand } from '../src/infrastructure/database/connection-policy.js';
 
 async function preflightCheck() {
-  const urlStr = process.env.DATABASE_URL;
-  if (!urlStr) {
-    console.error('[PREFLIGHT-MIGRATE][ERRO] DATABASE_URL nao informada no ambiente.');
-    process.exit(1);
-  }
-
-  let url;
-  try {
-    url = new URL(urlStr);
-  } catch {
-    console.error('[PREFLIGHT-MIGRATE][ERRO] DATABASE_URL invalida.');
-    process.exit(1);
-  }
-
-  // 1. Validacao estrita de destino e protocolo
-  if (url.protocol !== 'mysql:') {
-    console.error('[PREFLIGHT-MIGRATE][ERRO] Protocolo deve ser mysql://.');
-    process.exit(1);
-  }
-  if (url.hostname !== '127.0.0.1') {
-    console.error('[PREFLIGHT-MIGRATE][ERRO] Host deve ser estritamente 127.0.0.1.');
-    process.exit(1);
-  }
-  if (Number(url.port || 3306) !== 3306) {
-    console.error('[PREFLIGHT-MIGRATE][ERRO] Porta deve ser 3306.');
-    process.exit(1);
-  }
-  const dbName = decodeURIComponent(url.pathname.replace(/^\//, ''));
-  if (dbName !== 'seaf_gestao_integration_2') {
-    console.error(`[PREFLIGHT-MIGRATE][ERRO] Banco nao autorizado: "${dbName}". Destino DEVE ser seaf_gestao_integration_2.`);
-    process.exit(1);
-  }
-  const username = decodeURIComponent(url.username);
-  if (username !== 'seaf_it2_migrate') {
-    console.error(`[PREFLIGHT-MIGRATE][ERRO] Usuario deve ser seaf_it2_migrate (recebido: "${username}").`);
-    process.exit(1);
+  const url = process.env.DATABASE_URL;
+  const { host, port, database, user } = parseDatabaseUrl(url);
+  if (host !== '127.0.0.1' || port !== 3306 ||
+      database !== 'seaf_gestao_integration_2' || user !== 'seaf_it2_migrate') {
+    console.error('[PREFLIGHT-MIGRATE] Destino ou conta de integração não autorizado.');
+    process.exitCode = 1;
+    return;
   }
 
   // 2. Conexao real na mesma URL
   const conn = await mariadb.createConnection({
-    host: url.hostname,
-    port: Number(url.port || 3306),
-    user: username,
-    password: decodeURIComponent(url.password),
-    database: dbName,
+    ...buildDatabaseConnection(url),
     connectTimeout: 5000,
   });
 
@@ -67,17 +35,13 @@ async function preflightCheck() {
       status: 'APROVADO',
       servidor: row.v,
       porta: Number(row.p),
-      usuarioConectado: row.u,
       bancoAtivo: row.db,
       totalTabelas: tables.length,
-      prontoParaMigracao: true,
+      migracaoBloqueada: true,
     }, null, 2));
   } finally {
     await conn.end();
   }
 }
 
-preflightCheck().catch((err) => {
-  console.error('[PREFLIGHT-MIGRATE][ERRO]', err.message);
-  process.exit(1);
-});
+await runDatabaseCommand('[PREFLIGHT-MIGRATE]', preflightCheck);

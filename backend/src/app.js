@@ -12,21 +12,41 @@ import { createApiRouter } from './routes/index.js';
 import { createOutboxWorker } from './modules/outbox/outbox.worker.js';
 import { createEmailSender } from './modules/outbox/outbox.sender.js';
 import { AppError } from './shared/errors/app-error.js';
+import { createTaskFileStorage } from './modules/attachments/task-file-storage.js';
+import { createTaskFileScanner } from './modules/attachments/task-file-scanner.js';
+import { createTaskFileService } from './modules/attachments/task-file.service.js';
+import { createTaskFileUpload } from './modules/attachments/task-file-upload.js';
+
+// Match before CORS, body parsing and the router so denials also carry the policy.
+const privateMediaPath = /^\/api\/v1\/(?:images|task-uploads|tasks\/[^/]+\/(?:images|chat\/(?:messages|attachments)))(?:\/|$)/i;
 
 export const createApp = ({
   prisma = createPrismaClient(),
   config = env,
   passwordResetNotifier,
-  imageStorage,
-  startOutboxWorker = false,
+  taskFileStorage,
+  taskFileScanner,
+  databaseReady,
+  prepareOutboxWorker = false,
 } = {}) => {
   config = { ...env, ...config };
   const app = express();
   const emailSender = createEmailSender({ config });
+  const taskFiles = createTaskFileService({
+    prisma, config,
+    storage: taskFileStorage ?? createTaskFileStorage(config.attachmentStoragePath, config.taskFileVolumeId),
+    scanner: taskFileScanner ?? createTaskFileScanner(),
+  });
+  const receiveTaskFile = createTaskFileUpload({ taskFiles, config });
+  app.locals.taskFiles = taskFiles;
 
   app.set('trust proxy', config.trustProxy ?? false);
   app.disable('x-powered-by');
   app.use(correlationId);
+  app.use((req, res, next) => {
+    if (privateMediaPath.test(req.path)) res.set('Cache-Control', 'private, no-store');
+    next();
+  });
   app.use(helmet());
   app.use(
     cors({
@@ -44,14 +64,12 @@ export const createApp = ({
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
 
-  app.use('/api/v1', createApiRouter({ prisma, config, passwordResetNotifier, imageStorage }));
+  app.use('/api/v1', createApiRouter({ prisma, config, passwordResetNotifier, taskFiles, receiveTaskFile, databaseReady }));
   app.use(notFound);
   app.use(errorHandler);
 
-  if (startOutboxWorker) {
-    const outboxWorker = createOutboxWorker({ prisma, emailSender, config });
-    app.locals.outboxWorker = outboxWorker;
-    void outboxWorker.start();
+  if (prepareOutboxWorker) {
+    app.locals.outboxWorker = createOutboxWorker({ prisma, emailSender, config });
   }
 
   return app;

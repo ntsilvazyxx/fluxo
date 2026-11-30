@@ -34,6 +34,10 @@ function isolatedDatabase(roleCode = 'ADMIN_MASTER') {
     transactions: 0,
   };
   const tx = {
+    $queryRaw: async ({ values }) => {
+      assert.deepEqual(values, [targetId]);
+      return [{ id: targetId }];
+    },
     user: {
       findFirst: async ({ where }) => where.id === state.user.id && state.user.deletedAt === null ? { ...state.user } : null,
       update: async ({ where, data }) => {
@@ -67,6 +71,7 @@ function isolatedDatabase(roleCode = 'ADMIN_MASTER') {
     userSession: {
       findFirst: async () => ({
         id: sessionId,
+        expiresAt: new Date(Date.now() + 3600_000), lastActivityAt: new Date(),
         user: { id: actorId, isActive: true, deletedAt: null, role: { code: roleCode } },
       }),
     },
@@ -109,6 +114,7 @@ describe('alteração isolada da situação de usuário', () => {
     assert.equal(state.audits[0].reason, 'Desligamento confirmado em teste isolado');
     assert.equal(state.audits[0].beforeJson.isActive, true);
     assert.equal(state.audits[0].afterJson.isActive, false);
+    assert.equal(state.audits[0].afterJson.revokedSessions, 2);
   });
 
   it('rejeita a tentativa de inativar a própria conta antes da transação', async () => {

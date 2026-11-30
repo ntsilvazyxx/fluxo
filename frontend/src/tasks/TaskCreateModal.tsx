@@ -183,12 +183,11 @@ export function TaskCreateForm({
             json.error?.message ?? `Falha ao processar anexo "${staged.originalName}".`,
           );
         }
-        setStagedFiles((current) =>
-          current.map((item) =>
-            item.id === staged.id ? { ...item, uploadedId: json.data.id } : item,
-          ),
-        );
-        ids.push(json.data.id);
+        const uploadedId = json.data.id;
+        setStagedFiles((current) => current.map((item) =>
+          item.id === staged.id ? { ...item, uploadedId } : item,
+        ));
+        ids.push(uploadedId);
       } catch (cause: any) {
         const message = `Não foi possível enviar o anexo "${staged.originalName}": ${cause.message || 'Erro desconhecido.'
           }`;

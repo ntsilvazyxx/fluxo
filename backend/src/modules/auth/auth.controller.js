@@ -11,12 +11,13 @@ const sendSession = (response, session, config) => {
   response.cookie(
     REFRESH_COOKIE_NAME,
     session.refreshToken,
-    refreshCookieOptions(config),
+    refreshCookieOptions(config, session.timing.absoluteExpiresAt),
   );
   response.status(200).json({
     data: {
       accessToken: session.accessToken,
       expiresIn: session.expiresIn,
+      timing: session.timing,
       user: session.user,
       features: featureFlags(config),
     },
@@ -31,15 +32,20 @@ export const createAuthController = ({ service, config }) => ({
   refresh: async (request, response) => {
     sendSession(
       response,
-      await service.refresh(request.cookies[REFRESH_COOKIE_NAME]),
+      await service.refresh(request.cookies[REFRESH_COOKIE_NAME], request.get('x-seaf-session')),
       config,
     );
   },
 
   logout: async (request, response) => {
-    await service.logout(request.cookies[REFRESH_COOKIE_NAME]);
-    response.clearCookie(REFRESH_COOKIE_NAME, clearRefreshCookieOptions(config));
+    const cleared = await service.logout(request.cookies[REFRESH_COOKIE_NAME], request.get('x-seaf-session'));
+    if (cleared !== false) response.clearCookie(REFRESH_COOKIE_NAME, clearRefreshCookieOptions(config));
     response.status(204).send();
+  },
+
+  activity: async (request, response) => {
+    const timing = await service.registerActivity(request.auth);
+    response.set('Cache-Control', 'no-store').json({ data: { timing } });
   },
 
   me: async (request, response) => {
@@ -52,7 +58,7 @@ export const createAuthController = ({ service, config }) => ({
     finally { await new Promise((resolve) => setTimeout(resolve, Math.max(0, 200 - (Date.now() - started)))); }
     response.status(202).json({
       data: {
-        message: 'Se a conta existir, as instruções de recuperação serão enviadas.',
+        message: 'Se a conta tiver um canal de recuperação verificado, as instruções serão enviadas.',
       },
     });
   },

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UsersPage } from './UsersPage.tsx';
 
@@ -31,6 +31,40 @@ describe('UsersPage — Padronização de Perfis em Português e RBAC (Prompt 54
       ok: true,
       json: async () => ({ data: { users: mockUsers } }),
     });
+  });
+
+  it('encaminha a recuperação com justificativa e nenhum campo de senha ou destinatário', async () => {
+    authMock.request.mockResolvedValueOnce({
+      ok: true, json: async () => ({ data: { users: mockUsers } }),
+    }).mockResolvedValueOnce({
+      ok: true, status: 202, json: async () => ({ data: { status: 'QUEUED' } }),
+    });
+    render(<UsersPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Iniciar recuperação de Tiago Técnico' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Iniciar recuperação' }));
+    expect(dialog.getByText(/as sessões de/)).toBeInTheDocument();
+    expect(dialog.queryByLabelText(/senha|destinatário|e-mail/i)).toBeNull();
+    fireEvent.change(dialog.getByLabelText('Justificativa'), { target: { value: 'Recuperação solicitada pelo titular' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Confirmar recuperação' }));
+    await waitFor(() => expect(authMock.request).toHaveBeenCalledWith('/users/3/password-reset', {
+      method: 'POST', body: JSON.stringify({ reason: 'Recuperação solicitada pelo titular' }),
+    }));
+    expect(await screen.findByText(/encaminhada para envio/)).toBeInTheDocument();
+  });
+
+  it('mantém o diálogo e explica o 409 quando falta um canal verificado', async () => {
+    authMock.request.mockResolvedValueOnce({
+      ok: true, json: async () => ({ data: { users: mockUsers } }),
+    }).mockResolvedValueOnce({
+      ok: false, status: 409, json: async () => ({ error: { message: 'Canal institucional não verificado.' } }),
+    });
+    render(<UsersPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Iniciar recuperação de Tiago Técnico' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Iniciar recuperação' }));
+    fireEvent.change(dialog.getByLabelText('Justificativa'), { target: { value: 'Recuperação solicitada pelo titular' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Confirmar recuperação' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Canal institucional não verificado.');
+    expect(authMock.logout).not.toHaveBeenCalled();
   });
 
   it('1. Listagem de usuários exibe os 4 perfis padronizados em português com grafia e acentuação corretas', async () => {
@@ -149,6 +183,46 @@ describe('UsersPage — Padronização de Perfis em Português e RBAC (Prompt 54
         }),
       );
     });
+  });
+
+  it('mostra o e-mail atual e envia o novo endereço ao editar um usuário', async () => {
+    render(<UsersPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar Tiago Técnico' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Editar usuário' }));
+    const current = dialog.getByLabelText('E-mail atual');
+    expect(current).toHaveValue(mockUsers[2].email);
+    expect(current).toHaveAttribute('readonly');
+    const next = dialog.getByLabelText('Novo e-mail');
+    expect(next).toHaveValue('');
+    fireEvent.change(next, { target: { value: 'tiago.novo@seaf.mt.gov.br' } });
+    fireEvent.change(dialog.getByLabelText('Justificativa'), { target: { value: 'Atualização cadastral' } });
+    authMock.request.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { user: { ...mockUsers[2], email: 'tiago.novo@seaf.mt.gov.br' } } }),
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+
+    expect(await screen.findByText('tiago.novo@seaf.mt.gov.br')).toBeInTheDocument();
+    expect(authMock.request).toHaveBeenLastCalledWith('/users/3', {
+      method: 'PATCH',
+      body: JSON.stringify({ name: mockUsers[2].name, roleCode: 'TECHNICIAN', reason: 'Atualização cadastral', email: 'tiago.novo@seaf.mt.gov.br' }),
+    });
+    expect(authMock.logout).not.toHaveBeenCalled();
+  });
+
+  it('encerra a sessão ao confirmar a mudança do próprio e-mail', async () => {
+    authMock.user = { ...authMock.user, id: mockUsers[0].id };
+    render(<UsersPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar Carlos Admin' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Editar usuário' }));
+    fireEvent.change(dialog.getByLabelText('Novo e-mail'), { target: { value: 'carlos.novo@seaf.mt.gov.br' } });
+    fireEvent.change(dialog.getByLabelText('Justificativa'), { target: { value: 'Atualização do endereço de login' } });
+    authMock.request.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { user: { ...mockUsers[0], email: 'carlos.novo@seaf.mt.gov.br' } } }),
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(authMock.logout).toHaveBeenCalledOnce());
   });
 
   it('inativa com PATCH, envia a justificativa e atualiza a listagem sem recarregá-la', async () => {

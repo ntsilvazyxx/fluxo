@@ -12,14 +12,14 @@ export const hashOpaqueToken = (token) =>
 const DEFAULT_JWT_ISSUER = 'seaf-api';
 const DEFAULT_JWT_AUDIENCE = 'seaf-client';
 
-export const signAccessToken = async ({ userId, sessionId, roleCode }, config) =>
+export const signAccessToken = async ({ userId, sessionId, roleCode, issuedAt, expiresAt }, config) =>
   new SignJWT({ sid: sessionId, role: roleCode })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuer(config?.jwtIssuer ?? DEFAULT_JWT_ISSUER)
     .setAudience(config?.jwtAudience ?? DEFAULT_JWT_AUDIENCE)
     .setSubject(userId)
-    .setIssuedAt()
-    .setExpirationTime(`${config.accessTokenTtlSeconds}s`)
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(expiresAt ?? `${Math.min(config.accessTokenTtlSeconds ?? 900, 900)}s`)
     .sign(encoder.encode(config.jwtAccessSecret));
 
 export const verifyAccessToken = async (token, config) => {

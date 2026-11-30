@@ -4,13 +4,16 @@ const child = spawn(process.execPath, ['--test'], {
   stdio: 'inherit',
   env: {
     ...process.env,
+    DATABASE_URL: '',
+    TEST_DATABASE_URL: '',
+    RUN_DATABASE_INTEGRATION: '0',
     RUN_CHAT_REAL_HOMOLOGATION: '0',
     CHAT_HOMOLOGATION_DATABASE_URL: '',
   },
 });
 
-child.on('error', (error) => {
-  console.error('Falha ao iniciar os testes seguros.', error);
+child.on('error', () => {
+  console.error('Falha ao iniciar os testes seguros.');
   process.exitCode = 1;
 });
 

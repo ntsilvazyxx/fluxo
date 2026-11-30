@@ -53,9 +53,10 @@ describe('Fase 5.1.6 — Homologação Integrada do Backend de Anexos do Chat (H
     dbData.userSessions.push({
       id: sessionId,
       userId: user.id,
+      expiresAt: new Date(Date.now() + 3600_000), lastActivityAt: new Date(),
       user: { ...user, isActive: true, deletedAt: null },
     });
-    return signAccessToken({ userId: user.id, sessionId, roleCode: user.roleCode }, config);
+    return signAccessToken({ userId: user.id, sessionId, roleCode: user.role.code }, config);
   };
 
   beforeEach(async () => {

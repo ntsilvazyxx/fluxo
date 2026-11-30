@@ -137,11 +137,12 @@ O Prisma está configurado para MariaDB 10.11 e possui migrações versionadas. 
 
 Configure no `.env` um banco de desenvolvimento MariaDB 10.11 vazio ou já controlado pelo projeto. Antes de aplicar, confira o nome do banco e faça backup quando houver dados existentes.
 
+O S07 exige TLS estrito por padrão. A exceção local requer configuração explícita em desenvolvimento ou teste. O Prisma Migrate está bloqueado até homologação do transporte e da proteção da credencial no CLI. Consulte [a política e o plano do S07](docs/MARIADB-TLS-S07.md).
+
 ```bash
 npm run prisma:validate
 npm run prisma:generate
 npm run db:check
-npm run db:migrate:deploy
 npm run db:seed
 ```
 

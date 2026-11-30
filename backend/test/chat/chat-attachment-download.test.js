@@ -162,6 +162,7 @@ describe('Download Seguro de Anexos do Chat — Fase 5.1.4', () => {
           return {
             id: where?.id,
             userId: uId,
+            expiresAt: new Date(Date.now() + 3600_000), lastActivityAt: new Date(),
             user: { id: uId, name: `User ${uId}`, isActive: true, deletedAt: null, role: { code: roleCode } },
           };
         },

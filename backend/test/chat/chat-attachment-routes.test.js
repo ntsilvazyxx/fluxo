@@ -32,6 +32,7 @@ describe('Rotas HTTP de Staging de Anexos do Chat (Fase 5.1.2)', () => {
   const mockSession = {
     id: sessionId,
     userId,
+    expiresAt: new Date(Date.now() + 3600_000), lastActivityAt: new Date(),
     user: mockUser,
   };
 

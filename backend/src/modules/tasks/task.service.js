@@ -39,7 +39,7 @@ async function requireManagement(client, request, teamId, reason) {
   requireAdminReason(request, reason);
   if (!(await canManageTeam(client, request.auth, teamId))) throw missing();
 }
-async function lockTaskPointer(client, taskId) {
+export async function lockTaskPointer(client, taskId) {
   const initial = await client.task.findFirst({
     where: { id: taskId, deletedAt: null },
     select: { id: true, teamId: true, parentCycleId: true, currentCycleId: true, createdById: true },
@@ -317,7 +317,6 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
 
   async create(request, input, key) {
     requireAdminReason(request, input.reason);
-    let claims = [];
     const deadlineService = createDeadlineService({ prisma });
     const acceptanceDeadlineAt = deadlineService.calculateAcceptanceDeadline(new Date(), input.acceptanceDurationMinutes);
     const result = await executeIdempotent(prisma, { actorId: request.auth.userId, key, payload: input, status: 201, operation: async (tx) => {
@@ -344,13 +343,11 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
       await chatService.ensureConversationForTask(tx, taskId, cycleId, request.auth.userId, responsible.id);
       await audit(tx, request, { entityType:'Task',entityId:taskId,action:'TASK_CREATED_AND_ASSIGNED',afterJson:{teamId:team.id,cycleId,assignmentId,userId:responsible.id,deadlinePolicy:'RUNNING_CLOCK',acceptanceDeadlineAt,acceptanceDurationMinutes:input.acceptanceDurationMinutes,executionDurationMinutes:input.executionDurationMinutes,adminTaskCreationException:request.auth.roleCode==='ADMIN_MASTER',sigadocProcessNumber: input.sigadocProcessNumber ? input.sigadocProcessNumber.trim() : null, sigadocProcessLink: input.sigadocProcessLink ? input.sigadocProcessLink.trim() : null},reason:input.reason });
       await outbox(tx, taskId, cycle, 'TASK_ASSIGNED',{userId:responsible.id,assignmentId});
-      claims = await attachmentService.claimInitial(tx, request.auth.userId, cycleId, input.initialAttachmentIds);
+      await attachmentService.claimInitial(tx, request.auth.userId, cycleId, input.initialAttachmentIds, taskId);
       return presentTask(await tx.task.findUnique({ where:{id:taskId},include:includeCurrent }));
     } });
-    if (claims.length) {
-      try { await attachmentService.promoteClaimed(claims); } catch (error) {
-        console.error(JSON.stringify({ event: 'attachment_promotion_failed', taskId: result.body?.id, error: error.message, timestamp: new Date().toISOString() }));
-      }
+    if (result.replayed && input.initialAttachmentIds?.length) {
+      await attachmentService.verifyInitialReplay(request.auth.userId, result.body.id, input.initialAttachmentIds);
     }
     return result;
   },

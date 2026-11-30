@@ -1,15 +1,11 @@
-import dotenv from 'dotenv';
-import { defineConfig, env } from 'prisma/config';
+import { defineConfig } from 'prisma/config';
+import { assertOfflinePrismaConfig } from './src/infrastructure/database/connection-policy.js';
 
-dotenv.config({ path: new URL('../.env', import.meta.url), quiet: true });
+assertOfflinePrismaConfig();
 
 export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
     path: 'prisma/migrations',
-    seed: 'node prisma/seed.js',
-  },
-  datasource: {
-    url: env('DATABASE_URL'),
   },
 });

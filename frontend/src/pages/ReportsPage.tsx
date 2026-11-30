@@ -1,6 +1,6 @@
 import { periodQuery } from '../tasks/period-query.ts';
 import { ArrowUpDown, FileSpreadsheet, FileText, Printer, Search } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.tsx';
 
@@ -34,29 +34,30 @@ export function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const query = periodQuery(filters);
-      const response = await request(`/reports?${query}`);
-      const json = await response.json();
-      if (!response.ok) throw new Error(json.error?.message ?? 'Não foi possível carregar o relatório.');
-      setRows(json.data.rows);
-      setMeta(json.data.meta);
-    } catch (cause: any) {
-      setError(cause.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [filters, request]);
-
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void load();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [load]);
+    let active = true;
+    queueMicrotask(async () => {
+      if (!active) return;
+      setLoading(true);
+      setError('');
+      try {
+        const query = periodQuery(filters);
+        const response = await request(`/reports?${query}`);
+        const json = await response.json();
+        if (!response.ok) throw new Error(json.error?.message ?? 'Não foi possível carregar o relatório.');
+        if (!active) return;
+        setRows(json.data.rows);
+        setMeta(json.data.meta);
+      } catch (cause: any) {
+        if (active) setError(cause.message);
+      } finally {
+        if (active) setLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [filters, request]);
 
   const update = (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setFilters((current: any) => ({ ...current, page: 1, [event.target.name]: event.target.value }));

@@ -118,6 +118,8 @@ model User {
   id                       String                    @id @db.Char(36)
   name                     String                    @db.VarChar(160)
   emailNormalized          String                    @unique @db.VarChar(254)
+  recoveryEmailVerified   String?                   @db.VarChar(254)
+  recoveryEmailVerifiedAt DateTime?                 @db.DateTime(3)
   passwordHash             String                    @db.VarChar(255)
   roleId                   String                    @db.Char(36)
   isActive                 Boolean                   @default(true)
@@ -488,6 +490,26 @@ model StagedUpload {
   @@map("staged_uploads")
 }
 
+model TaskFileGate {
+  id Int @id @db.UnsignedTinyInt
+
+  @@map("task_file_gate")
+}
+
+model TaskFile {
+  id           String    @id @db.Char(36)
+  storageKey   String    @unique @db.VarChar(512)
+  uploadedById String    @db.Char(36)
+  state        String    @db.VarChar(16)
+  sizeBytes    BigInt    @db.UnsignedBigInt
+  checksum     String?   @db.Char(64)
+  expiresAt    DateTime? @db.DateTime(3)
+
+  @@index([state, expiresAt])
+  @@index([uploadedById, state])
+  @@map("task_files")
+}
+
 model TaskCycleNote {
   id        String    @id @db.Char(36)
   cycleId   String    @db.Char(36)
@@ -599,6 +621,7 @@ model UserSession {
   refreshTokenHash    String    @unique @db.Char(64)
   createdAt           DateTime  @default(now()) @db.DateTime(3)
   expiresAt           DateTime  @db.DateTime(3)
+  lastActivityAt      DateTime? @db.DateTime(3)
   revokedAt           DateTime? @db.DateTime(3)
   legacyMfaVerifiedAt DateTime? @ignore @db.DateTime(3)
   user                User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -631,6 +654,8 @@ model PasswordResetToken {
   createdAt DateTime  @default(now()) @db.DateTime(3)
   expiresAt DateTime  @db.DateTime(3)
   usedAt    DateTime? @db.DateTime(3)
+  recoveryEmail String? @db.VarChar(254)
+  recoveryEmailVerifiedAt DateTime? @db.DateTime(3)
   user      User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([userId, expiresAt])

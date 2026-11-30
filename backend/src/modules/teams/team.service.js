@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { runCriticalTransaction } from '../../infrastructure/database/transaction.js';
 import { AppError } from '../../shared/errors/app-error.js';
+import { lockSessionUser, revokeUserSessions } from '../auth/session.service.js';
 
 const missing = () => new AppError(404, 'TEAM_NOT_FOUND', 'Equipe não encontrada.');
 const scope = (actor) => actor.roleCode === 'MANAGER'
@@ -38,7 +40,8 @@ export const createTeamService = ({ prisma }) => ({
     });
   },
   async addLink(req, teamId, userId, kind) {
-    return prisma.$transaction(async (tx) => {
+    return runCriticalTransaction(prisma, async (tx) => {
+      await lockSessionUser(tx, userId);
       const [team, user] = await Promise.all([tx.team.findFirst({ where: { id: teamId, isActive: true } }), tx.user.findFirst({ where: { id: userId, isActive: true, deletedAt: null }, include: { role: true } })]);
       if (!team) throw missing();
       if (!user) throw new AppError(404, 'USER_NOT_FOUND', 'Usuário não encontrado.');
@@ -47,18 +50,33 @@ export const createTeamService = ({ prisma }) => ({
       const link = kind === 'manager'
         ? await tx.teamManager.create({ data: { id: randomUUID(), teamId, userId, assignedAt: now } })
         : await tx.teamMember.create({ data: { id: randomUUID(), teamId, userId, joinedAt: now } });
-      await audit(tx, req, { entityType: kind === 'manager' ? 'TeamManager' : 'TeamMember', entityId: link.id, action: kind === 'manager' ? 'TEAM_MANAGER_ASSIGNED' : 'TEAM_MEMBER_ASSIGNED', afterJson: { teamId, userId } });
+      const revokedSessions = await revokeUserSessions(tx, userId);
+      await audit(tx, req, {
+        entityType: kind === 'manager' ? 'TeamManager' : 'TeamMember',
+        entityId: link.id,
+        action: kind === 'manager' ? 'TEAM_MANAGER_ASSIGNED' : 'TEAM_MEMBER_ASSIGNED',
+        afterJson: { teamId, userId, revokedSessions },
+      });
       return link;
     });
   },
   async removeLink(req, teamId, userId, kind) {
-    return prisma.$transaction(async (tx) => {
+    return runCriticalTransaction(prisma, async (tx) => {
+      await lockSessionUser(tx, userId);
       const model = kind === 'manager' ? tx.teamManager : tx.teamMember;
       const endField = kind === 'manager' ? 'endedAt' : 'leftAt';
       const current = await model.findFirst({ where: { teamId, userId, [endField]: null } });
       if (!current) throw new AppError(404, 'ACTIVE_LINK_NOT_FOUND', 'Vínculo ativo não encontrado.');
       const updated = await model.update({ where: { id: current.id }, data: { [endField]: new Date() } });
-      await audit(tx, req, { entityType: kind === 'manager' ? 'TeamManager' : 'TeamMember', entityId: current.id, action: kind === 'manager' ? 'TEAM_MANAGER_ENDED' : 'TEAM_MEMBER_ENDED', beforeJson: { teamId, userId }, reason: 'Vínculo encerrado por usuário autorizado.' });
+      const revokedSessions = await revokeUserSessions(tx, userId);
+      await audit(tx, req, {
+        entityType: kind === 'manager' ? 'TeamManager' : 'TeamMember',
+        entityId: current.id,
+        action: kind === 'manager' ? 'TEAM_MANAGER_ENDED' : 'TEAM_MEMBER_ENDED',
+        beforeJson: { teamId, userId },
+        afterJson: { revokedSessions },
+        reason: 'Vínculo encerrado por usuário autorizado.',
+      });
       return updated;
     });
   },

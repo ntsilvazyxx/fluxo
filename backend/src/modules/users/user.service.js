@@ -1,6 +1,9 @@
   import { randomUUID } from 'node:crypto';
   import { AppError } from '../../shared/errors/app-error.js';
+  import { runCriticalTransaction } from '../../infrastructure/database/transaction.js';
   import { hashPassword } from '../../shared/security/password.js';
+  import { invalidateRecoveries } from '../auth/recovery-channel.js';
+  import { lockSessionUser, revokeUserSessions } from '../auth/session.service.js';
   import { presentUser } from './user.presenter.js';
 
   const notFound = () => new AppError(404, 'USER_NOT_FOUND', 'Usuário não encontrado.');
@@ -32,25 +35,37 @@
     },
     async update(request, id, input) {
       if (input.isActive === false && id === request.auth.userId) throw new AppError(422, 'CANNOT_DEACTIVATE_SELF', 'O administrador não pode inativar a própria conta.');
-      return prisma.$transaction(async (tx) => {
+      return runCriticalTransaction(prisma, async (tx) => {
+        await lockSessionUser(tx, id);
         const current = await tx.user.findFirst({ where: { id, deletedAt: null }, include: { role: true } });
         if (!current) throw notFound();
         const role = input.roleCode ? await tx.role.findUnique({ where: { code: input.roleCode } }) : null;
-        const updated = await tx.user.update({ where: { id }, data: { ...(input.name ? { name: input.name } : {}), ...(role ? { roleId: role.id } : {}), ...(input.isActive !== undefined ? { isActive: input.isActive } : {}), version: { increment: 1 } }, include: { role: true } });
-        if (input.isActive === false) await tx.userSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
-        await audit(tx, request, { entityType: 'User', entityId: id, action: 'USER_UPDATED', beforeJson: presentUser(current), afterJson: presentUser(updated), reason: input.reason });
+        const emailNormalized = input.email?.trim().toLowerCase();
+        const emailChanged = emailNormalized !== undefined && emailNormalized !== current.emailNormalized;
+        const updated = await tx.user.update({
+          where: { id },
+          data: {
+            ...(input.name ? { name: input.name } : {}),
+            ...(emailChanged ? { emailNormalized, recoveryEmailVerified: null, recoveryEmailVerifiedAt: null } : {}),
+            ...(role ? { roleId: role.id } : {}),
+            ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+            version: { increment: 1 },
+          },
+          include: { role: true },
+        }).catch((error) => {
+          if (emailChanged && error?.code === 'P2002') {
+            throw new AppError(409, 'EMAIL_ALREADY_IN_USE', 'Este e-mail já está cadastrado.');
+          }
+          throw error;
+        });
+        const roleChanged = updated.role.id !== current.role.id;
+        const afterJson = presentUser(updated);
+        if (emailChanged) await invalidateRecoveries(tx, id, new Date());
+        if (emailChanged || roleChanged || input.isActive === false) {
+          afterJson.revokedSessions = await revokeUserSessions(tx, id);
+        }
+        await audit(tx, request, { entityType: 'User', entityId: id, action: 'USER_UPDATED', beforeJson: presentUser(current), afterJson, reason: input.reason });
         return presentUser(updated);
-      });
-    },
-    async resetPassword(request, id, input) {
-      const passwordHash = await hashPassword(input.password);
-      return prisma.$transaction(async (tx) => {
-        const current = await tx.user.findFirst({ where: { id, deletedAt: null }, include: { role: true } });
-        if (!current) throw notFound();
-        const updated = await tx.user.update({ where: { id }, data: { passwordHash, version: { increment: 1 } }, include: { role: true } });
-        const revoked = await tx.userSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
-        await audit(tx, request, { entityType: 'User', entityId: id, action: 'USER_PASSWORD_RESET_BY_ADMIN', afterJson: { version: updated.version, revokedSessions: revoked.count }, reason: input.reason });
-        return { ...presentUser(updated), revokedSessions: revoked.count };
       });
     },
   });

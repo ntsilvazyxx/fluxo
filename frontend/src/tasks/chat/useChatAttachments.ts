@@ -194,27 +194,29 @@ export function useChatAttachments({
     const localId = nextItem.localId;
     activeUploadRef.current = localId;
 
-    // Marca como UPLOADING de forma assíncrona para evitar setState síncrono no effect
-    queueMicrotask(() => {
-      updateAttachment(localId, { localStatus: 'UPLOADING', progress: 0 });
-    });
-
-    stageTaskAttachment(
-      upload,
-      taskId,
-      nextItem.clientUploadId,
-      nextItem.file,
-      (percent) => {
-        // Quando atinge 100% no XHR, o arquivo foi transmitido e o backend está processando
-        const newStatus: LocalAttachmentStatus =
-          percent >= 100 ? 'AWAITING_SERVER' : 'UPLOADING';
-        updateAttachment(localId, {
-          progress: percent,
-          localStatus: newStatus,
-        });
-      },
-    )
+    void Promise.resolve()
+      .then(() => {
+        if (activeUploadRef.current !== localId) return;
+        updateAttachment(localId, { localStatus: 'UPLOADING', progress: 0 });
+        return stageTaskAttachment(
+          upload,
+          taskId,
+          nextItem.clientUploadId,
+          nextItem.file,
+          (percent) => {
+            if (activeUploadRef.current !== localId) return;
+            // Quando atinge 100% no XHR, o arquivo foi transmitido e o backend está processando
+            const newStatus: LocalAttachmentStatus =
+              percent >= 100 ? 'AWAITING_SERVER' : 'UPLOADING';
+            updateAttachment(localId, {
+              progress: percent,
+              localStatus: newStatus,
+            });
+          },
+        );
+      })
       .then((staged) => {
+        if (!staged || activeUploadRef.current !== localId) return;
         updateAttachment(localId, {
           uploadId: staged.id,
           serverStatus: staged.status,
@@ -226,6 +228,7 @@ export function useChatAttachments({
         });
       })
       .catch((err: any) => {
+        if (activeUploadRef.current !== localId) return;
         const isAppError = err instanceof ChatApiError;
         const status = isAppError ? err.status : 0;
         const code = isAppError ? err.code : 'UPLOAD_FAILED';
@@ -246,7 +249,7 @@ export function useChatAttachments({
         });
       })
       .finally(() => {
-        activeUploadRef.current = null;
+        if (activeUploadRef.current === localId) activeUploadRef.current = null;
       });
   }, [attachments, canSend, isLocked, isOpen, taskId, updateAttachment, upload]);
 

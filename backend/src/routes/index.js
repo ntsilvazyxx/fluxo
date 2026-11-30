@@ -29,6 +29,23 @@ apiRouter.get('/', (_request, response) => {
 });
 
 apiRouter.use('/health', healthRouter);
+  const databaseUnavailable = (response) => response.status(503).json({
+    error: { code: 'DATABASE_UNAVAILABLE', message: 'Banco indisponível.' },
+  });
+  apiRouter.get('/health/ready', async (_request, response) => {
+    response.set('Cache-Control', 'no-store');
+    if (!await dependencies.databaseReady?.()) return databaseUnavailable(response);
+    return response.status(200).json({ data: { status: 'ready' } });
+  });
+  if (dependencies.databaseReady) {
+    apiRouter.use(async (_request, response, next) => {
+      if (!await dependencies.databaseReady()) {
+        response.set('Cache-Control', 'private, no-store');
+        return databaseUnavailable(response);
+      }
+      return next();
+    });
+  }
   apiRouter.use('/auth', createAuthRouter(dependencies));
   apiRouter.use('/users', createUserRouter(dependencies));
   apiRouter.use('/teams', createTeamRouter(dependencies));

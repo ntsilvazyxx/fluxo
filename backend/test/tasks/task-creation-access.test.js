@@ -16,6 +16,7 @@ const database = (roleCode) => ({
   userSession: {
     findFirst: async () => ({
       id: 'session',
+      expiresAt: new Date(Date.now() + 3600_000), lastActivityAt: new Date(),
       user: { id: 'user', isActive: true, deletedAt: null, role: { code: roleCode } },
     }),
   },

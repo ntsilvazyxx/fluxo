@@ -7,7 +7,7 @@ import { createApp } from '../src/app.js';
 
 describe('GET /api/v1/health', () => {
   it('informa que a API está disponível no contrato padrão', async () => {
-    const response = await request(createApp()).get('/api/v1/health');
+    const response = await request(createApp({ prisma: {} })).get('/api/v1/health');
 
     assert.equal(response.status, 200);
     assert.equal(response.body.data.status, 'ok');
@@ -18,7 +18,7 @@ describe('GET /api/v1/health', () => {
 
 describe('rota inexistente', () => {
   it('retorna erro estruturado', async () => {
-    const response = await request(createApp()).get('/api/v1/inexistente');
+    const response = await request(createApp({ prisma: {} })).get('/api/v1/inexistente');
 
     assert.equal(response.status, 404);
     assert.equal(response.body.error.code, 'ROUTE_NOT_FOUND');

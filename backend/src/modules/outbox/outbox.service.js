@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { env } from '../../config/env.js';
 import { unseal } from '../../shared/security/auth-secrets.js';
+import { matchesRecoveryChannel } from '../auth/recovery-channel.js';
 
 const NOTIFICATION_EVENTS = new Set([
   'TASK_ASSIGNED',
@@ -200,12 +201,14 @@ export const createOutboxService = ({ emailSender, config = env }) => {
     const payload = payloadJson ?? {};
     if (eventType === 'PASSWORD_RESET_REQUESTED') {
       const reset = await tx.passwordResetToken.findUnique({ where: { id: payload.resetId }, include: { user: true } });
-      if (!reset || reset.usedAt || reset.expiresAt <= new Date() || !reset.user.isActive || reset.user.deletedAt) return { processed: true, skipped: true };
+      if (!reset || reset.usedAt || reset.expiresAt <= new Date() || !matchesRecoveryChannel(reset.user, reset)) {
+        return { processed: true, skipped: true };
+      }
       // Disabled SMTP never consumes a reset as successfully delivered.
       if (emailSender.testMode) throw new Error('Entrega de recuperação indisponível.');
       const token = unseal(payload.tokenCiphertext, reset.id, config);
       if (createHash('sha256').update(token).digest('hex') !== reset.tokenHash) throw new Error('Mensagem de recuperação inválida.');
-      const recipient = reset.user.emailNormalized;
+      const recipient = reset.recoveryEmail;
       const delivery = await tx.emailDelivery.upsert({ where: { outboxEventId_recipient: { outboxEventId: event.id, recipient } }, update: {}, create: { id: randomUUID(), outboxEventId: event.id, recipient, status: 'PENDING' } });
       if (delivery.status === 'SENT') return { processed: true };
       const result = await emailSender.send({ to: recipient, subject: 'SEAF — Recuperação de acesso', body: `Para redefinir sua senha, acesse ${config.appBaseUrl}/recuperar-senha#token=${encodeURIComponent(token)} . O link é temporário e de uso único. Se não solicitou, ignore esta mensagem.` });

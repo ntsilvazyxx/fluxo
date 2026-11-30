@@ -16,7 +16,7 @@ function fake({ server, history, grants, databases } = {}) {
     async $queryRawUnsafe(sql) {
       queries.push(sql);
       if (sql.startsWith('SELECT DATABASE')) return [server ?? { db: 'seaf_gestao_integration_2', port: 3306, version: '10.11.16-MariaDB' }];
-      if (sql === 'SHOW DATABASES') return (databases ?? ['information_schema', 'performance_schema', server?.db ?? 'seaf_gestao_integration_2']).map(Database => ({ Database }));
+      if (sql === 'SHOW DATABASES') return (databases ?? [server?.db ?? 'seaf_gestao_integration_2', 'information_schema', 'performance_schema']).map(Database => ({ Database }));
       if (sql.startsWith('SELECT migration')) return history ?? migrations.map(m => ({ ...m, finished: new Date(), rolledBack: null }));
       if (sql.startsWith('SHOW GRANTS')) return (grants ?? ['GRANT USAGE ON *.* TO account', dmlGrant('seaf_gestao_integration_2')]).map(grant => ({ grant }));
       throw new Error('SQL inesperado');
@@ -200,19 +200,18 @@ it('probes os bancos proibidos com a mesma conta e aceita somente negação Mari
 });
 
 for (const databaseName of ['test', 'seaf_gestao_dev', 'seaf_gestao_test', 'seaf_gestao_recovery', 'seaf_gestao_integration', 'mysql', 'phpmyadmin']) {
-  it(`bloqueia schema não autorizado visível em SHOW DATABASES (${databaseName})`, async () => {
-    const client = fake({
-      databases: ['information_schema', 'performance_schema', 'seaf_gestao_integration_2', databaseName],
-    });
+  it(`bloqueia acesso quando ${databaseName} aparece em SHOW DATABASES`, async () => {
+    const client = fake({ databases: ['seaf_gestao_integration_2', 'information_schema', databaseName] });
     await assert.rejects(guarded({
       environment,
       connect: async () => client,
-    }), /schema não autorizado visível na conexão/);
+      probeDatabase: async () => assert.fail('O guard deve interromper antes dos probes.'),
+    }), /schema não autorizado visível/);
     assert.equal(client.disconnected, true);
   });
 }
 
-it('bloqueia acesso inesperado via probe a test_*', async () => {
+it('bloqueia acesso inesperado ao schema sintético test_*', async () => {
   const client = fake();
   await assert.rejects(guarded({
     environment,

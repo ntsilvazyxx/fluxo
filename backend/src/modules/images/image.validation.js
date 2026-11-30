@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileTypeFromBuffer } from 'file-type';
 
 import { AppError } from '../../shared/errors/app-error.js';
+import { inspectAttachment } from '../attachments/attachment.validation.js';
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_ACTIVE_IMAGES = 10;
@@ -13,6 +14,13 @@ const allowedByExtension = new Map([
   ['.png', 'image/png'],
   ['.webp', 'image/webp'],
 ]);
+
+export async function inspectImageFile(file) {
+  if (!allowedByExtension.has(path.extname(file.originalname ?? '').toLowerCase())) {
+    throw new AppError(422, 'IMAGE_EXTENSION_NOT_ALLOWED', 'Envie uma imagem JPG, JPEG, PNG ou WEBP.');
+  }
+  return inspectAttachment(file);
+}
 
 export async function inspectImage(file) {
   if (!file?.buffer?.length) {

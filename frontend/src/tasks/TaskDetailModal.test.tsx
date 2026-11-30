@@ -352,7 +352,7 @@ describe('Modal de Detalhes da Tarefa (TaskDetailModal)', () => {
 
   it('clique em "Cancelar tarefa" abre confirmação, exige justificativa válida e executa cancelamento', async () => {
     auth.user = { id: 'admin-1', role: { code: 'ADMIN_MASTER' } };
-    auth.request.mockImplementation(async (path: string, _options?: any) => {
+    auth.request.mockImplementation(async (path: string) => {
       if (path.includes('/cancel')) {
         return { ok: true, json: async () => ({ data: {} }) };
       }

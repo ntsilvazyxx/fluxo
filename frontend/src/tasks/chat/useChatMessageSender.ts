@@ -44,6 +44,14 @@ export function useChatMessageSender({
   const [text, setText] = useState('');
   const [status, setStatus] = useState<LocalSendStatus>('IDLE');
   const [error, setError] = useState<string | null>(null);
+  const [draftContext, setDraftContext] = useState({ taskId, userId: currentUserId });
+
+  if (draftContext.taskId !== taskId || draftContext.userId !== currentUserId) {
+    setDraftContext({ taskId, userId: currentUserId });
+    setText('');
+    setStatus('IDLE');
+    setError(null);
+  }
 
   // Intenção ativa de envio congelada (para garantia de idempotência estrita em reenvios)
   const activeIntentRef = useRef<SendIntent | null>(null);
@@ -62,13 +70,14 @@ export function useChatMessageSender({
   }
 
   useEffect(() => {
+    if (contextRef.current.taskId === taskId && contextRef.current.userId === currentUserId) return;
     contextRef.current = { taskId, userId: currentUserId };
     activeIntentRef.current = null;
     inFlightRef.current = false;
     onOptimisticMessage?.(null);
   }, [taskId, currentUserId, onOptimisticMessage]);
 
-  // Limpeza estrita ao trocar de tarefa ou de usuário autenticado
+  // Limpeza explícita do rascunho atual
   const wipeDraft = useCallback(() => {
     setText('');
     setStatus('IDLE');
@@ -237,7 +246,8 @@ export function useChatMessageSender({
     } catch (err) {
       if (
         contextRef.current.taskId !== intentSnapshot?.taskId ||
-        contextRef.current.userId !== intentSnapshot?.userId
+        contextRef.current.userId !== intentSnapshot?.userId ||
+        activeIntentRef.current !== intentSnapshot
       ) {
         return;
       }

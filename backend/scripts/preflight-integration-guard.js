@@ -1,4 +1,5 @@
 import { openGuardedIntegration, selectedIntegrationDatabase } from './integration-guard.js';
+import { runDatabaseCommand } from '../src/infrastructure/database/connection-policy.js';
 
 async function runPreflight() {
   const selectedName = selectedIntegrationDatabase(process.env);
@@ -12,7 +13,6 @@ async function runPreflight() {
 
     console.info(JSON.stringify({
       status: 'APROVADO',
-      usuarioEfetivo: info.u,
       bancoAtivo: info.db,
       versaoServidor: info.v,
       schemasVisiveis: visible,
@@ -23,7 +23,4 @@ async function runPreflight() {
   }
 }
 
-runPreflight().catch((err) => {
-  console.error('[PREFLIGHT-GUARD][BLOQUEIO]', err.message);
-  process.exit(1);
-});
+await runDatabaseCommand('[PREFLIGHT-GUARD]', runPreflight);
