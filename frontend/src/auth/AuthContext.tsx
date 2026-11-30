@@ -3,7 +3,7 @@ import { SessionNotice } from './SessionNotice';
 import { createSessionCoordination, expiryReason, isEligibleActivity, isWireTiming, localDeadlines, sessionWarning } from './session-coordination';
 import type { Deadlines, EndReason, WireTiming } from './session-coordination';
 
-const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
+const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3010/api/v1';
 const coordination = createSessionCoordination(API);
 type User = { id: string; name: string; role: { code: string; label?: string } };
 type Features = { adminTaskCreation: boolean };

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
+const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3010/api/v1';
 export function PasswordRecoveryPage() {
   const route = useLocation();
   const [token, setToken] = useState(() => new URLSearchParams(route.hash.slice(1)).get('token'));

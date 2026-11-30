@@ -51,7 +51,11 @@ export const createApp = ({
   app.use(
     cors({
       origin(origin, callback) {
-        if (!origin || config.corsOrigins.includes(origin)) {
+        if (
+          !origin ||
+          config.corsOrigins.includes(origin) ||
+          (config.nodeEnv !== 'production' && /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin))
+        ) {
           callback(null, true);
           return;
         }

@@ -4,7 +4,7 @@ import { AuthProvider, useAuth } from './AuthContext';
 import { isEligibleActivity } from './session-coordination';
 
 const now = Date.UTC(2026, 10, 27, 12);
-const api = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
+const api = import.meta.env.VITE_API_URL ?? 'http://localhost:3010/api/v1';
 const key = (id: string) => `seaf.session.${api}.${id}`;
 const timing = (id: string, idle: number, absolute: number) => ({
   id, serverTime: Date.now(), idleExpiresAt: now + idle, absoluteExpiresAt: now + absolute,
