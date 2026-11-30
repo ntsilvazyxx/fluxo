@@ -52,9 +52,21 @@ export function useChatMessageSender({
   // Rastreador de contexto ativo (impede que respostas atrasadas alterem outra tarefa/usuário)
   const contextRef = useRef({ taskId, userId: currentUserId });
 
+  const contextKey = `${taskId ?? ''}:${currentUserId ?? ''}`;
+  const [prevContextKey, setPrevContextKey] = useState(contextKey);
+  if (prevContextKey !== contextKey) {
+    setPrevContextKey(contextKey);
+    setText('');
+    setStatus('IDLE');
+    setError(null);
+  }
+
   useEffect(() => {
     contextRef.current = { taskId, userId: currentUserId };
-  }, [taskId, currentUserId]);
+    activeIntentRef.current = null;
+    inFlightRef.current = false;
+    onOptimisticMessage?.(null);
+  }, [taskId, currentUserId, onOptimisticMessage]);
 
   // Limpeza estrita ao trocar de tarefa ou de usuário autenticado
   const wipeDraft = useCallback(() => {
@@ -65,10 +77,6 @@ export function useChatMessageSender({
     inFlightRef.current = false;
     onOptimisticMessage?.(null);
   }, [onOptimisticMessage]);
-
-  useEffect(() => {
-    wipeDraft();
-  }, [taskId, currentUserId, wipeDraft]);
 
   // Atualização do texto pelo usuário
   const updateText = useCallback((newText: string) => {
@@ -308,7 +316,7 @@ export function useChatMessageSender({
     status,
     error,
     isSubmitting: status === 'SENDING',
-    canRetry: status === 'RETRYABLE_ERROR' && Boolean(activeIntentRef.current),
+    canRetry: status === 'RETRYABLE_ERROR',
     send,
     handleSend: send,
     retry: send,

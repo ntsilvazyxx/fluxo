@@ -194,8 +194,10 @@ export function useChatAttachments({
     const localId = nextItem.localId;
     activeUploadRef.current = localId;
 
-    // Marca como UPLOADING
-    updateAttachment(localId, { localStatus: 'UPLOADING', progress: 0 });
+    // Marca como UPLOADING de forma assíncrona para evitar setState síncrono no effect
+    queueMicrotask(() => {
+      updateAttachment(localId, { localStatus: 'UPLOADING', progress: 0 });
+    });
 
     stageTaskAttachment(
       upload,

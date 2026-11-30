@@ -1,0 +1,55 @@
+name: SEAF CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Validate Prisma schema
+        run: npm run prisma:validate
+
+      - name: Run safe test suites
+        env:
+          JWT_ACCESS_SECRET: ci_test_placeholder_secret_32_bytes_min
+          NODE_ENV: test
+        run: npm run test
+
+      - name: Build frontend for production proxy
+        env:
+          VITE_API_URL: /api/v1
+        run: npm run build
+
+      - name: Verify no localhost in dist bundle
+        run: |
+          if grep -rn "localhost:3001" frontend/dist/assets/*.js; then
+            echo "Erro: localhost:3001 encontrado no bundle de produção."
+            exit 1
+          fi
+
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --package-lock-only --audit-level=high
+
+      - name: Docker smoke build (API & Web)
+        run: |
+          docker build --target api -t seaf-api:ci .
+          docker build --target web --build-arg VITE_API_URL=/api/v1 -t seaf-web:ci .

@@ -188,7 +188,7 @@ describe('Kanban Drag and Drop - Integração Completa', () => {
 
     it('bloqueia o aceite via drag and drop quando o usuário NÃO é o responsável', async () => {
       let acceptCalled = false;
-      auth.request.mockImplementation(async (path: string, options?: any) => {
+      auth.request.mockImplementation(async (path: string, _options?: any) => {
         if (path.includes('/accept')) {
           acceptCalled = true;
         }

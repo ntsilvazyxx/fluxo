@@ -97,7 +97,6 @@ export function TaskChatPanel({
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
   const {
-    conversation,
     messages,
     pendingMessage,
     loading,

@@ -24,6 +24,7 @@ export const createApp = ({
   const app = express();
   const emailSender = createEmailSender({ config });
 
+  app.set('trust proxy', config.trustProxy ?? false);
   app.disable('x-powered-by');
   app.use(correlationId);
   app.use(helmet());

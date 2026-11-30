@@ -213,7 +213,7 @@ export const createOutboxService = ({ emailSender, config = env }) => {
       if (result.status !== 'SENT') throw new Error('Falha na entrega de recuperação.');
       return { processed: true };
     }
-    const appBaseUrl = process.env.APP_BASE_URL ?? 'http://localhost:5173';
+    const appBaseUrl = config.appBaseUrl;
 
     if (!NOTIFICATION_EVENTS.has(eventType)) return { processed: true, skipped: true };
 

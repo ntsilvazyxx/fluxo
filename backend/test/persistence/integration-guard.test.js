@@ -10,12 +10,13 @@ const environment = { RUN_DATABASE_INTEGRATION: '1', INTEGRATION_DATABASE_NAME: 
 const migrations = expectedMigrations();
 const deniedProbe = async () => { throw Object.assign(new Error('access denied'), { errno: 1044 }); };
 const guarded = (options) => openGuardedIntegration({ probeDatabase: deniedProbe, ...options });
-function fake({ server, history, grants } = {}) {
+function fake({ server, history, grants, databases } = {}) {
   let disconnected = false; const queries = [];
   return { queries, get disconnected() { return disconnected; }, async $disconnect() { disconnected = true; },
     async $queryRawUnsafe(sql) {
       queries.push(sql);
       if (sql.startsWith('SELECT DATABASE')) return [server ?? { db: 'seaf_gestao_integration_2', port: 3306, version: '10.11.16-MariaDB' }];
+      if (sql === 'SHOW DATABASES') return (databases ?? ['information_schema', 'performance_schema', server?.db ?? 'seaf_gestao_integration_2']).map(Database => ({ Database }));
       if (sql.startsWith('SELECT migration')) return history ?? migrations.map(m => ({ ...m, finished: new Date(), rolledBack: null }));
       if (sql.startsWith('SHOW GRANTS')) return (grants ?? ['GRANT USAGE ON *.* TO account', dmlGrant('seaf_gestao_integration_2')]).map(grant => ({ grant }));
       throw new Error('SQL inesperado');
@@ -38,9 +39,9 @@ it('exige opt-in e duas conexões explícitas idênticas', () => {
   assert.throws(() => validateIntegrationEnvironment({ ...environment, TEST_DATABASE_URL: url.replace('synthetic_guard', 'different') }), /DATABASE_URL e TEST_DATABASE_URL/);
   assert.equal(validateIntegrationEnvironment(environment), url);
 });
-it('aceita seis migrações e DML restrito usando somente três consultas de leitura', async () => {
+it('aceita onze migrações e DML restrito usando somente quatro consultas de leitura', async () => {
   const client = fake(); assert.equal(await guarded({ environment, connect: async () => client }), client);
-  assert.equal(client.queries.length, 3); assert.ok(client.queries.every(sql => /^(SELECT|SHOW) /.test(sql)));
+  assert.equal(client.queries.length, 4); assert.ok(client.queries.every(sql => /^(SELECT|SHOW) /.test(sql)));
 });
 for (const server of [{ db: 'seaf_gestao_test', port: 3306, version: '10.11.16-MariaDB' }, { db: 'seaf_gestao_integration_2', port: 3307, version: '10.11.16-MariaDB' }, { db: 'seaf_gestao_integration_2', port: 3306, version: '8.0-MySQL' }]) {
   it('recusa identidade real divergente e desconecta', async () => {
@@ -51,7 +52,7 @@ for (const server of [{ db: 'seaf_gestao_test', port: 3306, version: '10.11.16-M
 for (const mutate of [rows => rows.slice(1), rows => [...rows, rows[0]], rows => rows.map((r,i) => i ? r : { ...r, checksum: 'changed' }), rows => rows.map((r,i) => i ? r : { ...r, finished: null }), rows => rows.map((r,i) => i ? r : { ...r, rolledBack: new Date() })]) {
   it('recusa migração ausente, extra, modificada ou incompleta', async () => {
     const client = fake({ history: mutate(migrations.map(m => ({ ...m, finished: new Date() }))) });
-    await assert.rejects(guarded({ environment, connect: async () => client }), /seis|incompleto/); assert.equal(client.disconnected, true);
+    await assert.rejects(guarded({ environment, connect: async () => client }), /onze|incompleto/); assert.equal(client.disconnected, true);
   });
 }
 for (const grant of ['GRANT ALL PRIVILEGES ON *.* TO account', 'GRANT SELECT, INSERT, UPDATE, DELETE ON seaf_gestao_test.* TO account', 'GRANT SELECT, INSERT, UPDATE, DELETE, DROP ON seaf_gestao_integration_2.* TO account', 'GRANT SELECT ON seaf_gestao_integration_2.* TO account', 'GRANT SELECT, INSERT, UPDATE, DELETE ON seaf_gestao_integration_2.* TO account WITH GRANT OPTION', 'GRANT role_name TO account']) {
@@ -79,7 +80,7 @@ for (const name of INTEGRATION_DATABASES) {
     assert.equal(selectedIntegrationDatabase(env), name);
     const client = fake({ server: { db: name, port: 3306, version: '10.11.16-MariaDB' }, grants: [dmlGrant(name)] });
     assert.equal(await guarded({ environment: env, connect: async () => client }), client);
-    assert.equal(client.queries.length, 3); assert.ok(client.queries.every(sql => /^(SELECT|SHOW) /.test(sql)));
+    assert.equal(client.queries.length, 4); assert.ok(client.queries.every(sql => /^(SELECT|SHOW) /.test(sql)));
     const quotedEscape = fake({ server: { db: name, port: 3306, version: '10.11.16-MariaDB' }, grants: [dmlGrant(name).replaceAll(String.fromCharCode(92), String.fromCharCode(92).repeat(2))] });
     assert.equal(await guarded({ environment: env, connect: async () => quotedEscape }), quotedEscape);
   });
@@ -186,17 +187,9 @@ it('probes os bancos proibidos com a mesma conta e aceita somente negação Mari
   });
 
   const names = probes.map(({ databaseName }) => databaseName);
-  assert.deepEqual(names.slice(0, 1), ['test']);
-  assert.match(names[1], /^test_[a-f0-9]{32}$/);
-  assert.match(names[2], /^seaf_guard_unauthorized_[a-f0-9]{32}$/);
-  assert.deepEqual(names.slice(3), [
-    'seaf_gestao_dev',
-    'seaf_gestao_test',
-    'seaf_gestao_recovery',
-    'seaf_gestao_integration',
-    'mysql',
-    'phpmyadmin',
-  ]);
+  assert.equal(names.length, 2);
+  assert.match(names[0], /^test_[a-f0-9]{32}$/);
+  assert.match(names[1], /^seaf_guard_unauthorized_[a-f0-9]{32}$/);
   for (const probe of probes) {
     const probeUrl = new URL(probe.databaseUrl);
     assert.equal(probeUrl.username, 'synthetic_guard');
@@ -206,20 +199,31 @@ it('probes os bancos proibidos com a mesma conta e aceita somente negação Mari
   }
 });
 
-for (const databaseName of ['test', 'test_*', 'seaf_gestao_dev', 'seaf_gestao_test', 'seaf_gestao_recovery', 'seaf_gestao_integration', 'mysql', 'phpmyadmin']) {
-  it(`bloqueia acesso inesperado a ${databaseName}`, async () => {
-    const client = fake();
+for (const databaseName of ['test', 'seaf_gestao_dev', 'seaf_gestao_test', 'seaf_gestao_recovery', 'seaf_gestao_integration', 'mysql', 'phpmyadmin']) {
+  it(`bloqueia schema não autorizado visível em SHOW DATABASES (${databaseName})`, async () => {
+    const client = fake({
+      databases: ['information_schema', 'performance_schema', 'seaf_gestao_integration_2', databaseName],
+    });
     await assert.rejects(guarded({
       environment,
       connect: async () => client,
-      probeDatabase: async (_databaseUrl, probedName) => {
-        if (databaseName === 'test_*' ? /^test_[a-f0-9]{32}$/.test(probedName) : probedName === databaseName) return;
-        throw Object.assign(new Error('access denied'), { errno: 1044 });
-      },
-    }), /acessa o banco não autorizado/);
+    }), /schema não autorizado visível na conexão/);
     assert.equal(client.disconnected, true);
   });
 }
+
+it('bloqueia acesso inesperado via probe a test_*', async () => {
+  const client = fake();
+  await assert.rejects(guarded({
+    environment,
+    connect: async () => client,
+    probeDatabase: async (_databaseUrl, probedName) => {
+      if (/^test_[a-f0-9]{32}$/.test(probedName)) return;
+      throw Object.assign(new Error('access denied'), { errno: 1044 });
+    },
+  }), /acessa o banco não autorizado/);
+  assert.equal(client.disconnected, true);
+});
 
 it('bloqueia acesso ao banco não autorizado de controle', async () => {
   const client = fake();
@@ -319,7 +323,7 @@ it('reconhece P2010 somente quando a causa identifica MariaDB 1044', async () =>
       });
     },
   });
-  assert.equal(probes, 9);
+  assert.equal(probes, 2);
 });
 
 it('bloqueia erro MariaDB 1049 do driver direto', async () => {

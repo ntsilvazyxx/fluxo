@@ -183,13 +183,17 @@ export function TaskCreateForm({
             json.error?.message ?? `Falha ao processar anexo "${staged.originalName}".`,
           );
         }
-        staged.uploadedId = json.data.id;
+        setStagedFiles((current) =>
+          current.map((item) =>
+            item.id === staged.id ? { ...item, uploadedId: json.data.id } : item,
+          ),
+        );
         ids.push(json.data.id);
       } catch (cause: any) {
         const message = `Não foi possível enviar o anexo "${staged.originalName}": ${cause.message || 'Erro desconhecido.'
           }`;
         setError(message);
-        throw new Error(message);
+        throw new Error(message, { cause });
       }
     }
 
@@ -224,7 +228,7 @@ export function TaskCreateForm({
         setBusy(false);
         return;
       }
-      let isValidUrl = false;
+      let isValidUrl: boolean;
       try {
         const parsed = new URL(trimmedLink);
         isValidUrl = parsed.protocol === 'http:' || parsed.protocol === 'https:';

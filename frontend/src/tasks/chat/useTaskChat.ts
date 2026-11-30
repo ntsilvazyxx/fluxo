@@ -93,6 +93,21 @@ export function useTaskChat(taskId: string, enabled = true): UseTaskChatResult {
     totalCount: 0,
   });
 
+  const chatKey = `${taskId ?? ''}:${enabled ? '1' : '0'}:${currentUserId ?? ''}`;
+  const [prevChatKey, setPrevChatKey] = useState(chatKey);
+  if (prevChatKey !== chatKey) {
+    setPrevChatKey(chatKey);
+    setConversation(null);
+    setMessages([]);
+    setPendingMessage(null);
+    setPagination({ limit: 50, cursor: null, hasMore: false, totalCount: 0 });
+    setLoading(Boolean(taskId && enabled && currentUserId));
+    setLoadingMore(false);
+    setError(null);
+    setForbidden(false);
+    setChatNotInitialized(false);
+  }
+
   // Identificador da requisição em trânsito para cancelamento defensivo
   const sequenceRef = useRef(0);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -187,11 +202,71 @@ export function useTaskChat(taskId: string, enabled = true): UseTaskChatResult {
 
   // Efeito disparado na montagem ou alteração de taskId, enabled ou currentUserId
   useEffect(() => {
-    void loadInitial();
+    if (!taskId || !enabled || !currentUserId) {
+      return;
+    }
+    const seqRef = sequenceRef;
+    const currentSeq = ++seqRef.current;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const conv = await fetchTaskConversation(request, taskId);
+        if (cancelled || seqRef.current !== currentSeq) return;
+        setConversation(conv);
+
+        const hist = await fetchTaskMessages(request, taskId, { limit: 50 });
+        if (cancelled || seqRef.current !== currentSeq) return;
+        setMessages(hist.items ?? []);
+        setPagination(
+          hist.pagination ?? {
+            limit: 50,
+            cursor: null,
+            hasMore: false,
+            totalCount: (hist.items ?? []).length,
+          },
+        );
+      } catch (err) {
+        if (cancelled || seqRef.current !== currentSeq) return;
+        if (err instanceof ChatApiError) {
+          if (err.status === 403) {
+            setMessages([]);
+            setConversation(null);
+            setForbidden(true);
+            setError(err.message || 'Você não tem permissão para acessar este chat.');
+          } else if (err.status === 401) {
+            setMessages([]);
+            setConversation(null);
+            setError('Sessão expirada. Faça login novamente.');
+          } else if (err.status === 404) {
+            if (err.code === 'CHAT_NOT_INITIALIZED') {
+              setChatNotInitialized(true);
+              setError('Chat não inicializado ou indisponível para esta tarefa.');
+            } else {
+              setChatNotInitialized(false);
+              setError('Conversa indisponível para esta tarefa.');
+            }
+            setMessages([]);
+            setConversation(null);
+          } else {
+            setError(err.message || 'Erro ao carregar o chat da tarefa.');
+          }
+        } else {
+          const msg = err instanceof Error ? err.message : 'Falha na comunicação com o servidor.';
+          setError(msg);
+        }
+      } finally {
+        if (!cancelled && seqRef.current === currentSeq) {
+          setLoading(false);
+        }
+      }
+    })();
+
     return () => {
-      sequenceRef.current++;
+      cancelled = true;
+      seqRef.current++;
     };
-  }, [loadInitial]);
+  }, [taskId, enabled, currentUserId, request]);
 
   // Sincronização incremental com afterSequence
   const syncNewMessages = useCallback(async () => {

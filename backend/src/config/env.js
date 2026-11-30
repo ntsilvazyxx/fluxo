@@ -41,12 +41,20 @@ const required = (name) => {
   return value;
 };
 
+const parseTrustProxy = (value) => {
+  if (value === undefined || value === '' || value === '0' || value === 'false') return false;
+  if (value === '1' || value === 'true') return 1;
+  if (/^\d+$/.test(value)) return Number(value);
+  return value;
+};
+
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const resolveRepositoryPath = (value) => path.resolve(repositoryRoot, value);
 
 export const env = Object.freeze({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: parsePort(process.env.PORT),
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   corsOrigins: parseOrigins(process.env.CORS_ORIGINS),
   jwtAccessSecret: required('JWT_ACCESS_SECRET'),
   authDataEncryptionKey: process.env.AUTH_DATA_ENCRYPTION_KEY ?? '',
@@ -82,8 +90,12 @@ export const env = Object.freeze({
     fileURLToPath(new URL('../../storage/images', import.meta.url)),
   attachmentStoragePath: process.env.ATTACHMENT_STORAGE_PATH ?? fileURLToPath(new URL('../../storage/attachments', import.meta.url)),
   attachmentUploadTimeoutMs: parsePositiveInteger('ATTACHMENT_UPLOAD_TIMEOUT_MS', process.env.ATTACHMENT_UPLOAD_TIMEOUT_MS, 300000),
-  attachmentTechnicalMaxBytes: parsePositiveInteger('ATTACHMENT_TECHNICAL_MAX_BYTES', process.env.ATTACHMENT_TECHNICAL_MAX_BYTES, 1073741824),
+  attachmentTechnicalMaxBytes: parsePositiveInteger('ATTACHMENT_TECHNICAL_MAX_BYTES', process.env.ATTACHMENT_TECHNICAL_MAX_BYTES, 10 * 1024 * 1024),
+  attachmentUserQuotaBytes: parsePositiveInteger('ATTACHMENT_USER_QUOTA_BYTES', process.env.ATTACHMENT_USER_QUOTA_BYTES, 100 * 1024 * 1024),
+  attachmentScannerEnabled: process.env.ATTACHMENT_SCANNER_ENABLED === '1',
   attachmentStagingTtlMinutes: parsePositiveInteger('ATTACHMENT_STAGING_TTL_MINUTES', process.env.ATTACHMENT_STAGING_TTL_MINUTES, 60),
+  uploadRateWindowMinutes: parsePositiveInteger('UPLOAD_RATE_WINDOW_MINUTES', process.env.UPLOAD_RATE_WINDOW_MINUTES, 15),
+  uploadRateMaxAttempts: parsePositiveInteger('UPLOAD_RATE_MAX_ATTEMPTS', process.env.UPLOAD_RATE_MAX_ATTEMPTS, 60),
   // Fase 5.1.1: contrato de storage privado do Chat. O recurso HTTP permanece desabilitado.
   chatAttachmentStorageEnabled: process.env.CHAT_ATTACHMENT_STORAGE_ENABLED === '1',
   chatAttachmentStorageDriver: process.env.CHAT_ATTACHMENT_STORAGE_DRIVER ?? 'local',

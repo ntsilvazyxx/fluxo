@@ -1,5 +1,5 @@
 import { periodQuery } from '../tasks/period-query.ts';
-import { ArrowUpDown, Download, FileSpreadsheet, FileText, Printer, Search } from 'lucide-react';
+import { ArrowUpDown, FileSpreadsheet, FileText, Printer, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.tsx';
@@ -52,7 +52,10 @@ export function ReportsPage() {
   }, [filters, request]);
 
   useEffect(() => {
-    void load();
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [load]);
 
   const update = (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>

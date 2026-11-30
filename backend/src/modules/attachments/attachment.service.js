@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
+import { canAdminCreateTask } from '../../config/features.js';
 import { AppError } from '../../shared/errors/app-error.js';
+import { CHAT_ATTACHMENT_SCAN_RESULTS, createClamAvChatAttachmentScanner } from '../chat/chat-attachment-scanner.js';
 import { inspectAttachment } from './attachment.validation.js';
 
 const notFound = () => new AppError(404, 'ATTACHMENT_NOT_FOUND', 'Anexo não encontrado.');
 const conflict = (code, message) => new AppError(409, code, message);
+const ALLOWED_STAGE_ROLES = new Set(['SECRETARY', 'MANAGER', 'TECHNICIAN']);
 const visible = async (db, actor, task) => {
   if (['ADMIN_MASTER', 'SECRETARY'].includes(actor.roleCode)) return true;
   if (actor.roleCode === 'MANAGER') return Boolean(await db.teamManager.findFirst({ where: { teamId: task.teamId, userId: actor.userId, endedAt: null } }));
@@ -12,9 +15,50 @@ const visible = async (db, actor, task) => {
 };
 const taskFor = async (db, actor, taskId) => { const task = await db.task.findFirst({ where: { id: taskId, deletedAt: null }, select: { id: true, teamId: true, currentCycleId: true } }); if (!task?.currentCycleId || !(await visible(db, actor, task))) throw notFound(); return task; };
 
-export const createAttachmentService = ({ prisma, storage, ttlMinutes }) => ({
+export const createAttachmentService = ({
+  prisma,
+  storage,
+  ttlMinutes,
+  config = {},
+  userQuotaBytes = 100 * 1024 * 1024,
+  scannerEnabled = false,
+  scanner = createClamAvChatAttachmentScanner(),
+}) => ({
+  async assertCanStage(actor, additionalBytes = 0) {
+    const canAdminStage = actor?.roleCode === 'ADMIN_MASTER' && canAdminCreateTask(config);
+    if (!actor?.userId || (!ALLOWED_STAGE_ROLES.has(actor.roleCode) && !canAdminStage)) {
+      throw new AppError(403, 'ATTACHMENT_UPLOAD_FORBIDDEN', 'Sem permissão para enviar anexos.');
+    }
+    if (typeof prisma?.stagedUpload?.aggregate === 'function') {
+      const usage = await prisma.stagedUpload.aggregate({
+        where: { uploadedById: actor.userId, status: { in: ['STAGED', 'CLAIMED'] }, expiresAt: { gt: new Date() } },
+        _sum: { sizeBytes: true },
+      });
+      const currentBytes = Number(usage?._sum?.sizeBytes ?? 0);
+      if (currentBytes + additionalBytes > userQuotaBytes) {
+        throw new AppError(429, 'ATTACHMENT_QUOTA_EXCEEDED', 'Quota temporária de anexos excedida.');
+      }
+    }
+  },
   async stage(request, file) {
-    const inspected = await inspectAttachment(file); const keys = storage.createKeys(inspected.extension);
+    await this.assertCanStage(request.auth, file?.size ?? 0);
+    const inspected = await inspectAttachment(file);
+    await this.assertCanStage(request.auth, inspected.sizeBytes);
+    if (scannerEnabled) {
+      if (!await scanner.isAvailable()) {
+        throw new AppError(503, 'ATTACHMENT_SCANNER_UNAVAILABLE', 'Scanner de segurança indisponível.');
+      }
+      let scan;
+      try {
+        scan = await scanner.scanFile(file.path);
+      } catch (err) {
+        throw new AppError(503, err?.code === 'CHAT_ATTACHMENT_SCANNER_UNAVAILABLE' ? 'ATTACHMENT_SCANNER_UNAVAILABLE' : 'ATTACHMENT_SCAN_FAILED', 'Não foi possível verificar o arquivo.');
+      }
+      if (scan?.result !== CHAT_ATTACHMENT_SCAN_RESULTS.CLEAN) {
+        throw new AppError(422, 'ATTACHMENT_REJECTED', 'O arquivo não foi aprovado na verificação de segurança.');
+      }
+    }
+    const keys = storage.createKeys(inspected.extension);
     await storage.moveFromTemporary(file.path, keys.stagingKey);
     try { return await prisma.stagedUpload.create({ data: { id: randomUUID(), uploadedById: request.auth.userId, originalName: inspected.originalName, stagingKey: keys.stagingKey, mimeType: inspected.mimeType, sizeBytes: BigInt(inspected.sizeBytes), checksum: inspected.checksum, expiresAt: new Date(Date.now() + ttlMinutes * 60000) } }); }
     catch (error) { await storage.remove(keys.stagingKey); throw error; }

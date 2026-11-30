@@ -1,0 +1,70 @@
+services:
+  mariadb:
+    image: mariadb:10.11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${MARIADB_DATABASE:?MARIADB_DATABASE obrigatorio}
+      MARIADB_USER: ${MARIADB_USER:?MARIADB_USER obrigatorio}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?MARIADB_PASSWORD obrigatorio}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?MARIADB_ROOT_PASSWORD obrigatorio}
+    volumes:
+      - seaf_mariadb_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - seaf_internal
+
+  api:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    volumes:
+      - seaf_storage:/app/backend/storage
+      - seaf_clamav_db:/var/lib/clamav
+      - seaf_clamav_db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "node", "/app/scripts/healthcheck.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - seaf_internal
+
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        VITE_API_URL: /api/v1
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - ./infra/nginx/certs:/etc/nginx/certs:ro
+    networks:
+      - seaf_internal
+
+volumes:
+  seaf_mariadb_data:
+  seaf_storage:
+  seaf_clamav_db:
+  seaf_clamav_db:
+
+networks:
+  seaf_internal:
+    driver: bridge

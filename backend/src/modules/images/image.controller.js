@@ -26,7 +26,7 @@ export const createImageController = ({ service }) => ({
         'content-type': result.mimeType,
         'content-length': String(result.sizeBytes),
         'content-disposition': `inline; filename="${result.fileName}"`,
-        'cache-control': 'private, max-age=300',
+        'cache-control': 'private, no-store',
         'x-content-type-options': 'nosniff',
       })
       .send(result.body);

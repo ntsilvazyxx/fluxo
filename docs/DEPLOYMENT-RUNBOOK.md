@@ -142,3 +142,57 @@ Isso é ensaio local de **banco**, não certificação do backup operacional de 
 ## Repetição na máquina do serviço sem implantação
 
 Para continuar o desenvolvimento amanhã: transportar somente código versionado e lockfile, instalar Node compatível/XAMPP, criar os bancos locais vazios somente se ausentes, configurar um `.env` próprio e aplicar migrações e seed nos destinos conferidos. Se já existirem dados, preservar e verificar compatibilidade; não importar estrutura que contém `DROP TABLE`. Criar o administrador por bootstrap somente quando não houver outro. Os usuários criados no banco pessoal não acompanham o Git.
+
+---
+
+## Topologia e Artefatos Implementados (Pré-Implantação 2026-11-29)
+
+Os artefatos operacionais padronizados para implantação em instância única estão versionados no repositório:
+
+- **Containers:** [`Dockerfile`](../Dockerfile) multi-stage (`node:22-slim` para API não-root com usuário `node`, e `nginx:1.27-alpine` servindo `frontend/dist` compilado com `VITE_API_URL=/api/v1`) e [`.dockerignore`](../.dockerignore).
+- **Orquestração:** [`docker-compose.yml`](../docker-compose.yml) com `mariadb:10.11` (sem porta pública, volume `seaf_mariadb_data`), `api` (volume `seaf_storage` em `/app/backend/storage`, `TRUST_PROXY=1`) e `web` (nginx nas portas `80`/`443` com volume `./infra/nginx/certs:/etc/nginx/certs:ro`).
+- **Proxy Reverso & TLS:** [`infra/nginx/default.conf`](../infra/nginx/default.conf) com redirecionamento HTTP→HTTPS, `client_max_body_size 22m`, proxy `/api/v1/` sem cache e sem fallback de SPA, headers de segurança/CSP para estático, cache imutável em `/assets/` e revalidação em `index.html`.
+- **Template de Produção:** [`.env.production.example`](../.env.production.example) contendo todas as variáveis obrigatórias (sem segredos reais).
+- **Supervisão e Logs:** `docker-compose.yml` (`restart: unless-stopped`) ou [`infra/systemd/seaf-api.service`](../infra/systemd/seaf-api.service) para hosts sem container; rotação em [`infra/logrotate/seaf`](../infra/logrotate/seaf).
+- **CI:** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) validando lint, testes seguros, build com `VITE_API_URL=/api/v1`, `prisma validate`, `npm audit` e smoke build Docker.
+
+### Comandos Reproduzíveis de Build, Migração, Backup e Verificação
+
+1. **Build de produção** (o compose lê `.env.production`; nunca use o `.env` pessoal):
+   ```bash
+   cp .env.production.example .env.production  # preencher segredos via cofre antes do build
+   docker compose --env-file .env.production build
+   ```
+2. **Base ClamAV (scanners habilitados no template):** popular o volume `seaf_clamav_db` antes de subir a API e repetir conforme a política de assinaturas:
+   ```bash
+   docker compose --env-file .env.production run --rm --user root -e CLAMAV_UPDATE_ON_START=1 api true
+   ```
+   O entrypoint falha em fechado se `clamscan` ou a base estiverem ausentes, impedindo upload sem verificação. Se a instituição optar por desabilitar os scanners, usar `ATTACHMENT_SCANNER_ENABLED=0` e `CHAT_ATTACHMENT_SCANNER_ENABLED=0` com risco aceito e aprovação formal.
+3. **Subida dos serviços:**
+   ```bash
+   docker compose --env-file .env.production up -d
+   ```
+4. **Aplicação deliberada de migrações (11 migrações versionadas; nunca no startup automático):**
+   ```bash
+   SEAF_CONFIRM_MIGRATE=1 DATABASE_URL="mysql://seaf_migrator:***@mariadb:3306/seaf_gestao_prod" bash scripts/deploy-migrations.sh
+   ```
+5. **Backup consistente do MariaDB (antes de migrações e em rotina agendada):**
+   ```bash
+   mariadb-dump --defaults-extra-file=/etc/seaf/backup.cnf \
+     --single-transaction --routines --triggers --events \
+     seaf_gestao_prod > /var/backups/seaf/db_$(date +%F_%H%M).sql
+   ```
+6. **Verificações operacionais pós-subida (separadas do liveness):**
+   - **Liveness HTTP:** `GET /api/v1/health` (retorna `200`; não verifica banco, SMTP ou outbox).
+   - **Banco:** executar `npm run db:check` ou `SELECT 1` + conferir `_prisma_migrations`.
+   - **Outbox & SMTP:** conferir `outbox_events` (`PENDING`/`FAILED`) e `email_deliveries` após teste autorizado de entrega.
+
+### Itens Institucionais Permanecendo como PENDENTE
+
+- [ ] Aprovação formal da exceção de MFA (uso exclusivo de e-mail/senha).
+- [ ] Provisionamento de `JWT_ACCESS_SECRET` (>= 32 bytes) e `AUTH_DATA_ENCRYPTION_KEY` (64 hex) em cofre institucional.
+- [ ] Homologação de SMTP institucional, remetente e entrega real autorizada.
+- [ ] Domínio oficial e certificados TLS (`fullchain.pem` e `privkey.pem` em `/etc/nginx/certs`).
+- [ ] Ensaio de backup/restore coordenado (banco + storage) no host institucional com RPO/RTO e responsáveis definidos.
+- [ ] Autorização formal de janela e implantação em produção.
+- [ ] Aprovação por escrito da exceção técnica dos 3 advisories *high* em `effect <=3.22.0` via `prisma`/`@prisma/config` (CLI de dev/migração; ausente em runtime) e plano de acompanhamento upstream.

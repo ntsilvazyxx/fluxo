@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHAT_ATTACHMENT_MAX_FILE_BYTES,
-  CHAT_ATTACHMENT_MAX_FILES_PER_MESSAGE,
-  CHAT_ATTACHMENT_MAX_MESSAGE_BYTES,
 } from './chat-attachment.constants.ts';
 import type { LocalAttachment } from './chat-attachment.types.ts';
 import {

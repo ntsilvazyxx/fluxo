@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskChatPanel } from './TaskChatPanel.tsx';
 import { formatFileSize } from './ChatAttachmentMeta.tsx';
 
@@ -819,7 +819,7 @@ describe('FASE 5.1.7.1 — TaskChatPanel e Visual do Chat', () => {
       };
 
       // Import dinâmico ou teste do componente de cartão
-      const { container } = render(
+      render(
         <div>
           <button
             type="button"
@@ -1028,7 +1028,7 @@ describe('FASE 5.1.7.1 — TaskChatPanel e Visual do Chat', () => {
       document.body.appendChild(triggerBtn);
       const focusSpy = vi.spyOn(triggerBtn, 'focus');
 
-      const { unmount } = render(
+      render(
         <TaskChatPanel
           isOpen={true}
           onClose={vi.fn()}

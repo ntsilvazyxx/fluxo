@@ -2,16 +2,17 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../../shared/errors/app-error.js';
 
-const cleanupUploadedTempFile = (file) => {
+const cleanupUploadedTempFile = async (file) => {
   if (!file?.path) return;
-  rm(file.path, { force: true })
-    .then(() => {
-      const parent = path.dirname(file.path);
-      if (parent && path.basename(parent).startsWith('seaf-chat-staged-')) {
-        return rm(parent, { recursive: true, force: true });
-      }
-    })
-    .catch(() => undefined);
+  try {
+    await rm(file.path, { force: true });
+    const parent = path.dirname(file.path);
+    if (parent && path.basename(parent).startsWith('seaf-chat-staged-')) {
+      await rm(parent, { recursive: true, force: true });
+    }
+  } catch {
+    // Limpeza best-effort de diretório temporário
+  }
 };
 
 export const createChatController = ({
@@ -129,7 +130,7 @@ export const createChatController = ({
       );
       res.status(201).json({ data });
     } finally {
-      cleanupUploadedTempFile(file);
+      await cleanupUploadedTempFile(file);
     }
   },
 

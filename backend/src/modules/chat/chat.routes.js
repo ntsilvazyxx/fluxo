@@ -1,6 +1,7 @@
 import { Router } from 'express';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import multer from 'multer';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -17,6 +18,8 @@ import { createLocalChatAttachmentStorage } from './chat-attachment.local-storag
 import { createClamAvChatAttachmentScanner } from './chat-attachment-scanner.js';
 import { createChatAttachmentService } from './chat-attachment.service.js';
 import {
+  taskIdParamSchema,
+  uuidSchema,
   getConversationRouteSchema,
   initLegacyChatRouteSchema,
   listParticipantsRouteSchema,
@@ -33,6 +36,26 @@ import {
 } from './chat.schemas.js';
 
 const uploadTmpRoot = path.join(tmpdir(), 'seaf-chat-staged');
+
+const discardChatTempFiles = async (req) => {
+  const candidates = [
+    req.file,
+    ...(req.files?.attachment ?? []),
+    ...(req.files?.file ?? []),
+  ].filter(Boolean);
+  for (const file of candidates) {
+    if (!file?.path) continue;
+    try {
+      await rm(file.path, { force: true });
+      const parent = path.dirname(file.path);
+      if (parent && path.basename(parent).startsWith('seaf-chat-staged-')) {
+        await rm(parent, { recursive: true, force: true });
+      }
+    } catch {
+      // Melhor esforço na limpeza
+    }
+  }
+};
 
 const receiveChatAttachment = (maxBytes) => {
   const upload = multer({
@@ -53,8 +76,9 @@ const receiveChatAttachment = (maxBytes) => {
   ]);
 
   return (req, res, next) => {
-    upload(req, res, (err) => {
+    upload(req, res, async (err) => {
       if (err) {
+        await discardChatTempFiles(req);
         const isTooLarge = err.code === 'LIMIT_FILE_SIZE';
         return next(new AppError(
           isTooLarge ? 413 : 400,
@@ -105,11 +129,48 @@ export const createTaskChatAttachmentRouter = ({
     attachmentService: effectiveAttachmentService,
   });
 
+  const maxBytes = config?.chatAttachmentStorageMaxBytes ?? 20 * 1024 * 1024;
+  const uploadLimiter = rateLimit({
+    windowMs: (config?.uploadRateWindowMinutes ?? 15) * 60_000,
+    limit: config?.uploadRateMaxAttempts ?? 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => (req.auth?.userId ? `usr:${req.auth.userId}` : ipKeyGenerator(req.ip)),
+    message: { error: { code: 'TOO_MANY_UPLOADS', message: 'Limite de envios excedido. Aguarde antes de tentar novamente.' } },
+  });
+
   router.post(
     '/staged',
-    receiveChatAttachment(config?.chatAttachmentStorageMaxBytes ?? 20 * 1024 * 1024),
+    uploadLimiter,
+    asyncHandler(async (req, _res, next) => {
+      const parsedTaskId = taskIdParamSchema.safeParse(req.params);
+      if (!parsedTaskId.success) {
+        throw new AppError(400, 'VALIDATION_ERROR', 'Parâmetro taskId inválido.');
+      }
+      const headerClientUploadId = req.headers['x-client-upload-id'] ?? req.headers['idempotency-key'];
+      if (headerClientUploadId !== undefined && !uuidSchema.safeParse(headerClientUploadId).success) {
+        throw new AppError(400, 'VALIDATION_ERROR', 'Identificador clientUploadId inválido.');
+      }
+      const contentLength = Number(req.headers['content-length'] ?? 0);
+      if (Number.isFinite(contentLength) && contentLength > maxBytes + 1024 * 1024) {
+        throw new AppError(413, 'CHAT_ATTACHMENT_TOO_LARGE', 'O arquivo excede o limite máximo permitido.');
+      }
+      if (typeof effectiveAttachmentService.assertCanStage === 'function') {
+        await effectiveAttachmentService.assertCanStage(
+          req.auth,
+          parsedTaskId.data.taskId,
+          Number.isFinite(contentLength) ? contentLength : 0,
+        );
+      }
+      next();
+    }),
+    receiveChatAttachment(maxBytes),
     validate(stageAttachmentRouteSchema),
     asyncHandler(controller.stageAttachment),
+    async (err, req, _res, next) => {
+      await discardChatTempFiles(req);
+      next(err);
+    },
   );
 
   router.get(

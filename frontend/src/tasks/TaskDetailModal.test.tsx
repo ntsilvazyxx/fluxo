@@ -352,7 +352,7 @@ describe('Modal de Detalhes da Tarefa (TaskDetailModal)', () => {
 
   it('clique em "Cancelar tarefa" abre confirmação, exige justificativa válida e executa cancelamento', async () => {
     auth.user = { id: 'admin-1', role: { code: 'ADMIN_MASTER' } };
-    auth.request.mockImplementation(async (path: string, options?: any) => {
+    auth.request.mockImplementation(async (path: string, _options?: any) => {
       if (path.includes('/cancel')) {
         return { ok: true, json: async () => ({ data: {} }) };
       }
@@ -443,7 +443,7 @@ describe('Modal de Detalhes da Tarefa (TaskDetailModal)', () => {
       };
     });
 
-    const { rerender } = render(<TaskDetailModal taskId="task-modal-1" onClose={() => {}} />);
+    render(<TaskDetailModal taskId="task-modal-1" onClose={() => {}} />);
     await screen.findByRole('dialog');
 
     // Modo 1: Encaminhamento inicial (sem responsável ativo)
@@ -522,7 +522,7 @@ describe('Modal de Detalhes da Tarefa (TaskDetailModal)', () => {
       return { ok: true, json: async () => ({ data: { users: [] } }) };
     });
 
-    const { rerender } = render(<TaskDetailModal taskId="task-modal-1" onClose={() => {}} />);
+    render(<TaskDetailModal taskId="task-modal-1" onClose={() => {}} />);
     await screen.findByRole('dialog');
     expect(screen.getByText('Prazo de aceite vencido')).toBeInTheDocument();
 

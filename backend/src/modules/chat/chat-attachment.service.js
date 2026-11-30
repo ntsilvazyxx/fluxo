@@ -56,6 +56,26 @@ export function createChatAttachmentService({
     throw new TypeError('Quotas finitas de staging por usuário e conversa são obrigatórias.');
   }
 
+  const assertCanStage = async (actor, taskId, additionalBytes = 0) => {
+    requireEnabled(enabled);
+    if (additionalBytes > maxBytes) {
+      throw new AppError(413, 'CHAT_ATTACHMENT_TOO_LARGE', 'O arquivo excede o limite máximo permitido.');
+    }
+    const context = await loadContext(prisma, actor, taskId);
+    const quotaWhere = { status: { in: ACTIVE_QUOTA_STATUSES }, expiresAt: { gt: now() } };
+    if (typeof prisma?.chatAttachmentUpload?.aggregate === 'function') {
+      const [userUsage, conversationUsage] = await Promise.all([
+        prisma.chatAttachmentUpload.aggregate({ where: { ...quotaWhere, uploadedById: actor.userId }, _sum: { sizeBytes: true } }),
+        prisma.chatAttachmentUpload.aggregate({ where: { ...quotaWhere, conversationId: context.conversation.id }, _sum: { sizeBytes: true } }),
+      ]);
+      if (Number(userUsage?._sum?.sizeBytes ?? 0) + additionalBytes > userQuotaBytes
+        || Number(conversationUsage?._sum?.sizeBytes ?? 0) + additionalBytes > conversationQuotaBytes) {
+        throw new AppError(429, 'CHAT_ATTACHMENT_QUOTA_EXCEEDED', 'Quota temporária de anexos excedida.');
+      }
+    }
+    return context;
+  };
+
   const stage = async (actor, taskId, clientUploadId, file, correlationId = randomUUID()) => {
     requireEnabled(enabled);
     const initial = await loadContext(prisma, actor, taskId);
@@ -158,5 +178,5 @@ export function createChatAttachmentService({
     return presentStagedChatAttachment(updated);
   };
 
-  return { stage, get, cancel };
+  return { assertCanStage, stage, get, cancel };
 }

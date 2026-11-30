@@ -136,7 +136,7 @@ export function rgbToHsv(r: number, g: number, b: number): HSV {
   const min = Math.min(rNorm, gNorm, bNorm);
   const diff = max - min;
 
-  let h = 0;
+  let h: number;
   if (diff === 0) {
     h = 0;
   } else if (max === rNorm) {

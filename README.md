@@ -153,7 +153,7 @@ Nunca use `prisma db push` como substituto das migrações. Os scripts não exec
 
 Na preparação da segunda campanha (Fase 4C.9), o guard reconhece exatamente `seaf_gestao_integration` e `seaf_gestao_integration_2`, em `127.0.0.1:3306`, com seleção obrigatória em `INTEGRATION_DATABASE_NAME`. O primeiro banco é evidência preservada: runner e factories recusam sua reutilização com escrita. A execução futura aceita somente `_2`. Os bancos `seaf_gestao_dev`, `seaf_gestao_test` e `seaf_gestao_recovery` também são recusados. O novo banco ainda não foi criado nesta etapa; provisionamento e campanha exigem autorizações separadas. Consulte [PHASE-4C9-PREPARATION.md](docs/PHASE-4C9-PREPARATION.md).
 
-Somente depois de provisionar as seis migrações e uma conta limitada a SELECT/INSERT/UPDATE/DELETE nesse banco, configure as duas URLs **no processo**, sem alterar `.env`. O exemplo abaixo usa valores fictícios e não deve ser executado antes dessa autorização:
+Somente depois de provisionar as onze migrações e uma conta limitada a SELECT/INSERT/UPDATE/DELETE nesse banco, configure as duas URLs **no processo**, sem alterar `.env`. O exemplo abaixo usa valores fictícios e não deve ser executado antes dessa autorização:
 
 ```powershell
 $env:RUN_DATABASE_INTEGRATION='1'
@@ -163,7 +163,7 @@ $env:TEST_DATABASE_URL=$env:DATABASE_URL
 npm.cmd run test:integration
 ```
 
-A suíte exige MariaDB 10.11.x, destino efetivo confirmado por SQL de leitura, histórico/checksums das seis migrações e privilégios restritos. Contas administrativas globais são recusadas. O contexto cria somente os quatro perfis sintéticos necessários, após o guard; não executa o seed administrativo de produção. As integrações não executadas não contam como aprovadas. Mantenha `RUN_DATABASE_INTEGRATION=0` nas validações sem banco. Os comandos de E2E/carga da seção anterior não fazem parte desta campanha isolada e não devem ser executados nos bancos preservados.
+A suíte exige MariaDB 10.11.x, destino efetivo confirmado por SQL de leitura, histórico/checksums das onze migrações e privilégios restritos. Contas administrativas globais são recusadas. O contexto cria somente os quatro perfis sintéticos necessários, após o guard; não executa o seed administrativo de produção. As integrações não executadas não contam como aprovadas. Mantenha `RUN_DATABASE_INTEGRATION=0` nas validações sem banco. Os comandos de E2E/carga da seção anterior não fazem parte desta campanha isolada e não devem ser executados nos bancos preservados.
 
 ## Scripts principais
 

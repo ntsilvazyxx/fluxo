@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  HEX_COLOR_REGEX,
   hexToHsv,
   hsvToHex,
   isValidHex,

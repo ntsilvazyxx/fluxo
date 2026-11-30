@@ -16,7 +16,6 @@ import {
   MoreHorizontal,
   Pencil,
   RotateCcw,
-  Route,
   Send,
   UserRound,
   UserRoundCog,
@@ -28,18 +27,14 @@ import { useAuth } from '../auth/AuthContext.tsx';
 import { ImageGalleryPanel } from './ImageGalleryPanel.tsx';
 import { TaskChatPanel } from './chat/TaskChatPanel.tsx';
 import {
-  Action,
   AssignmentForm,
-  DecisionActions,
   Info,
   key,
   localeDate,
-  ReasonAction,
   RequestActions,
   RequestHistory,
   TaskAttachmentsPanel,
   TaskMetrics,
-  TextAction,
 } from './TaskDetailShared.tsx';
 import { TaskLifecyclePanel } from './TaskLifecyclePanel.tsx';
 import { PriorityBadge, StatusBadge } from './task-ui.tsx';
@@ -111,7 +106,7 @@ export function TaskDetailModal({
 
   // Estado do Chat da tarefa
   const [isChatOpen, setIsChatOpen] = useState(false);
-  const chatButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [chatTriggerElement, setChatTriggerElement] = useState<HTMLElement | null>(null);
 
   // Anexos de execução
   const [executionFiles, setExecutionFiles] = useState<File[]>([]);
@@ -563,11 +558,13 @@ export function TaskDetailModal({
 
           <div className="flex items-center gap-2 shrink-0">
             <button
-              ref={chatButtonRef}
               type="button"
               aria-label="Abrir chat da tarefa"
               title="Abrir chat da tarefa"
-              onClick={() => setIsChatOpen(true)}
+              onClick={(event) => {
+                setChatTriggerElement(event.currentTarget);
+                setIsChatOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/80 px-2.5 py-1.5 text-xs font-semibold text-brand-700 shadow-2xs hover:bg-brand-100 transition-colors focus-visible:outline-2 focus-visible:outline-brand-700 cursor-pointer"
             >
               <MessageSquare size={15} />
@@ -1326,7 +1323,7 @@ export function TaskDetailModal({
                 }
 
                 if (rawSigadocLink) {
-                  let validUrl = false;
+                  let validUrl: boolean;
                   try {
                     const parsed = new URL(rawSigadocLink);
                     validUrl = parsed.protocol === 'http:' || parsed.protocol === 'https:';
@@ -1884,7 +1881,7 @@ export function TaskDetailModal({
           taskId={task.id}
           taskPublicNumber={task.publicNumber}
           taskTitle={currentCycle?.title || task.title}
-          triggerElement={chatButtonRef.current}
+          triggerElement={chatTriggerElement}
         />
       )}
     </div>
