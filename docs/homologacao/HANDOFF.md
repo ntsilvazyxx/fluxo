@@ -277,3 +277,11 @@ Situação não encerrada:
 - Redistribuição excepcional, prorrogação dentro/acima do limite e sobreposição real ainda aguardam cenários separados.
 - Os 400/422 observados em tentativas anteriores não são classificados como homologação aprovada.
 - Os cinco pontos normativos permanecem bloqueados institucionalmente.
+
+### Transferência do checkpoint — 04/12/2026
+
+O [guia de transferência](../../TRANSFERENCIA.md) reúne instalação, configuração HML, restauração pelo HeidiSQL e a sequência de continuidade. O dump externo de `seaf_hml_ref_block02` foi conferido por reexportação independente em TLS 1.3. O histórico ao vivo tem 21 migrações com checksums conferidos. O comparativo com o snapshot de 38 triggers identificou a ausência de `trg_audit_events_append_only_update` no clone atual, com 37. O ensaio autorizado de restauração permanece em aberto.
+
+Validação atual com Prisma Validate/Generate, 685 testes offline do backend, 263 do frontend, build de produção e ESLint com zero erros e sete avisos no frontend. A campanha conectada avançada segue pendente. O próximo ensaio deve reconciliar o trigger de auditoria e começar com a fixture em andamento para completar HML-04, HML-06 e HML-07 no descartável. Os cinco pontos normativos e o procedimento retroativo aguardam decisão institucional.
+
+O checkpoint `e7ca431623aba5e4f1bf411880d027c81262e9b0` foi encontrado no remoto público durante a execução. A auditoria confirmou que uma senha de fixture presente no histórico corresponde a 21 hashes do snapshot, com 14 contas ativas. A revisão final permanece local. Antes de habilitar o runtime restaurado, confirme a classificação dos dados, trate as credenciais de fixture e revogue as sessões por procedimento autorizado.
