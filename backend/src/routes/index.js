@@ -1,3 +1,6 @@
+import { createDiligenceRouter } from '../modules/diligences/diligence.routes.js';
+import { createProcessCatalogRouter } from '../modules/process-catalog/catalog.routes.js';
+import { createDeliberationRouter } from '../modules/deliberations/deliberation.routes.js';
 import { Router } from 'express';
 
 import { healthRouter } from '../modules/health/health.routes.js';
@@ -15,6 +18,8 @@ import { createDashboardRouter, createReportRouter } from '../modules/dashboard/
 import { createPreferenceRouter } from '../modules/preferences/preference.routes.js';
 import { createTaskCommentRouter } from '../modules/comments/comment.routes.js';
 import { createTaskChatRouter } from '../modules/chat/chat.routes.js';
+import { createAdministrativeLeaveRouter } from '../modules/deadline/leave.routes.js';
+import { createAdministrativeManifestationRouter } from '../modules/deadline/manifestation.routes.js';
 
 export const createApiRouter = (dependencies) => {
   const apiRouter = Router();
@@ -46,6 +51,11 @@ apiRouter.use('/health', healthRouter);
       return next();
     });
   }
+  apiRouter.use('/tasks', createDeliberationRouter(dependencies));
+  apiRouter.use('/tasks', createDiligenceRouter(dependencies));
+    apiRouter.use('/tasks', createAdministrativeLeaveRouter(dependencies));
+    apiRouter.use('/tasks', createAdministrativeManifestationRouter(dependencies));
+  apiRouter.use('/process-catalog', createProcessCatalogRouter(dependencies));
   apiRouter.use('/auth', createAuthRouter(dependencies));
   apiRouter.use('/users', createUserRouter(dependencies));
   apiRouter.use('/teams', createTeamRouter(dependencies));

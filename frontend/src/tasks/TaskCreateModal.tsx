@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { TaskProcessFields, type ProcessInput } from './TaskProcessFields.tsx';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { getRoleLabel } from '../auth/roles.ts';
 
@@ -18,6 +19,8 @@ type User = {
   name: string;
   isActive: boolean;
   role: { code: string; label?: string };
+  activeCount?: number;
+  overloaded?: boolean;
 };
 export type StagedFile = {
   id: string;
@@ -67,11 +70,16 @@ export function TaskCreateForm({
   onBusyChange,
 }: TaskCreateFormProps) {
   const { request, upload, user } = useAuth();
+  const [attachmentMaxBytes, setAttachmentMaxBytes] = useState<number>();
   const [teams, setTeams] = useState<Team[]>([]);
-  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [assignees, setAssignees] = useState<{ teamId: string; users: User[] }>({ teamId: '', users: [] });
+  const [selectedUserId, setSelectedUserId] = useState('');
   const [hasSigadoc, setHasSigadoc] = useState(false);
   const [sigadocNumber, setSigadocNumber] = useState('');
   const [sigadocLink, setSigadocLink] = useState('');
+  const [linksAvailable, setLinksAvailable] = useState(false);
+  const [processInput, setProcessInput] = useState<ProcessInput>();
+  const [links, setLinks] = useState<string[]>([]);
   const [stagedFiles, setStagedFiles] = useState<StagedFile[]>([]);
   const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
   const [error, setError] = useState('');
@@ -85,14 +93,10 @@ export function TaskCreateForm({
 
   const loadOptions = useCallback(async () => {
     try {
-      const [teamResponse, userResponse] = await Promise.all([
-        request('/teams'),
-        request('/users'),
-      ]);
-      const teamBody: any = await teamResponse.json();
-      const userBody: any = await userResponse.json();
+      const teamResponse = await request('/teams');
+      const teamBody = await teamResponse.json();
+      if (!teamResponse.ok) throw new Error();
       setTeams(teamBody.data?.teams ?? []);
-      setAllUsers(userBody.data?.users ?? []);
     } catch {
       setError('Não foi possível carregar os dados do formulário.');
     }
@@ -100,10 +104,38 @@ export function TaskCreateForm({
 
   useEffect(() => {
     void loadOptions();
-  }, [loadOptions]);
+    let active = true;
+    void request('/task-uploads/config').then(async (response) => {
+      if (!response.ok) return;
+      const { data } = await response.json();
+      if (active && Number.isSafeInteger(data?.maxBytes)) setAttachmentMaxBytes(data.maxBytes);
+    }).catch(() => undefined);
+    void request('/tasks/link-capability').then(async (response) => {
+      if (response.ok) {
+        const json = await response.json();
+        if (active) setLinksAvailable(json.data?.available === true);
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [loadOptions, request]);
 
-  const eligibleUsers = (teamId: string) =>
-    allUsers.filter((item) => item.isActive && (!teamId || true));
+  useEffect(() => {
+    if (!selectedTeamId) return;
+    let active = true;
+    void request(`/tasks/eligible-assignees?teamId=${encodeURIComponent(selectedTeamId)}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const json = await response.json();
+        if (active) setAssignees({ teamId: selectedTeamId, users: json.data?.users ?? [] });
+      })
+      .catch(() => {
+        if (active) setError('Não foi possível carregar os responsáveis da equipe.');
+      });
+    return () => { active = false; };
+  }, [request, selectedTeamId]);
+
+  const eligibleUsers = (teamId: string) => assignees.teamId === teamId ? assignees.users : [];
+  const selectedAssignee = eligibleUsers(selectedTeamId).find((item) => item.id === selectedUserId);
 
   const selectFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
@@ -121,12 +153,10 @@ export function TaskCreateForm({
       return;
     }
 
-    // 2. Validação de limite de tamanho (máximo 50 MB por anexo)
-    const MAX_FILE_SIZE = 50 * 1024 * 1024;
-    const oversized = selected.find((file) => file.size > MAX_FILE_SIZE);
+    const oversized = attachmentMaxBytes && selected.find((file) => file.size > attachmentMaxBytes);
     if (oversized) {
       setError(
-        `O arquivo "${oversized.name}" (${formatBytes(oversized.size)}) excede o limite máximo de 50 MB.`,
+        `O arquivo "${oversized.name}" (${formatBytes(oversized.size)}) excede o limite de ${formatBytes(attachmentMaxBytes!)} por anexo.`,
       );
       event.target.value = '';
       return;
@@ -256,6 +286,8 @@ export function TaskCreateForm({
         acceptanceDurationMinutes: Number(raw.acceptanceDurationMinutes),
         executionDurationMinutes: Number(raw.executionDurationMinutes),
         initialAttachmentIds: attachmentIds,
+        ...(processInput && { process: processInput }),
+        ...(links.length ? { links: links.map((link) => link.trim()).filter(Boolean) } : {}),
         ...(hasSigadoc
           ? {
             sigadocProcessNumber: sigadocNumber.trim(),
@@ -314,6 +346,7 @@ export function TaskCreateForm({
         </FormField>
       )}
 
+      <TaskProcessFields onChange={setProcessInput} />
       <FormField label="Título">
         <input
           aria-label="Título"
@@ -400,8 +433,8 @@ export function TaskCreateForm({
       {/* SEÇÃO COMPACTA E DISCRETA DE ANEXOS                       */}
       {/* ======================================================== */}
       <div className="space-y-2 rounded-xl border border-border/80 bg-slate-50/50 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-bold uppercase tracking-wider text-muted">
             <Paperclip size={14} className="text-brand-700" />
             <span>Anexos</span>
             <span className="text-[11px] font-normal text-muted lowercase">(opcional)</span>
@@ -422,9 +455,10 @@ export function TaskCreateForm({
           </label>
         </div>
 
+        {attachmentMaxBytes && <p className="text-xs text-muted">Limite por anexo: {formatBytes(attachmentMaxBytes)}</p>}
         {stagedFiles.length === 0 ? (
           <p className="text-[11px] text-muted">
-            Nenhum arquivo anexado. Formatos suportados: JPG, PNG, WEBP, PDF, DOC, DOCX.
+            Nenhum arquivo anexado. Formatos aceitos: JPG, JPEG, PNG, WEBP, PDF, DOC e DOCX.
           </p>
         ) : (
           <div className="space-y-1.5 pt-1">
@@ -477,6 +511,7 @@ export function TaskCreateForm({
             className="field"
             onChange={(event) => {
               setSelectedTeamId(event.target.value);
+              setSelectedUserId('');
             }}
           >
             <option value="">Selecione a equipe</option>
@@ -491,16 +526,27 @@ export function TaskCreateForm({
         </FormField>
 
         <FormField label="Responsável">
-          <select aria-label="Responsável" name="userId" required className="field">
+          <select aria-label="Responsável" name="userId" required className="field" value={selectedUserId} onChange={(event) => setSelectedUserId(event.target.value)}>
             <option value="">Selecione o responsável</option>
             {eligibleUsers(selectedTeamId).map((item) => (
               <option value={item.id} key={item.id}>
-                {item.name} · {getRoleLabel(item.role)}
+                {item.name} · {getRoleLabel(item.role)} · {item.activeCount} ativas
               </option>
             ))}
           </select>
         </FormField>
 
+        {selectedAssignee?.overloaded && <p role="status" className="text-sm text-amber-800">O responsável tem {selectedAssignee.activeCount} atribuições ativas. Você pode continuar o encaminhamento.</p>}
+        {linksAvailable && <fieldset className="space-y-2 sm:col-span-2">
+          <legend className="text-sm font-semibold">Links vinculados</legend>
+          {links.map((link, index) => (
+            <div className="flex gap-2" key={index}>
+              <input className="field" aria-label={`URL ${index + 1}`} type="url" maxLength={2048} value={link} placeholder="https://exemplo.org" onChange={(event) => setLinks((current) => current.map((item, position) => index === position ? event.target.value : item))} />
+              <button className="action-secondary" type="button" onClick={() => setLinks((current) => current.filter((_, position) => position !== index))}>Remover</button>
+            </div>
+          ))}
+          <button className="action-secondary" type="button" disabled={links.length >= 50} onClick={() => setLinks((current) => [...current, ''])}>Adicionar link</button>
+        </fieldset>}
         <FormField label="Prioridade">
           <select
             aria-label="Prioridade"

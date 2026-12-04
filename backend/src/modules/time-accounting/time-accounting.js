@@ -4,7 +4,7 @@ const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, v
 const localDateKey = (value) => DateTime.fromJSDate(value, { zone: 'utc' }).toISODate();
 const intervalOverlap = (startA, endA, startB, endB) => Math.max(0, Math.min(endA, endB) - Math.max(startA, startB));
 
-function periodsForDate(version, localDay) {
+export function periodsForDate(version, localDay) {
   const key = localDay.toISODate();
   const exceptions = version.exceptions.filter((item) => localDateKey(item.localDate) === key);
   if (exceptions.some((item) => item.type === 'HOLIDAY')) return [];

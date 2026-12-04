@@ -1,9 +1,13 @@
 /* eslint-disable react-hooks/set-state-in-effect */
-import { ArrowLeft, CalendarClock, Check, Clock3, Download, ExternalLink, Link2, Pencil, RotateCcw, Timer, Trash2, UserRound, X } from 'lucide-react';
+import { ArrowLeft, CalendarClock, Check, Clock3, ExternalLink, Link2, Pencil, RotateCcw, Timer, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.tsx';
-import { getRoleLabel } from '../auth/roles.ts';
+import { AssignmentForm, TaskAttachmentsPanel } from '../tasks/TaskDetailShared.tsx';
+import { TaskDiligencesPanel } from '../tasks/TaskDiligencesPanel.tsx';
+import { TaskDeliberationsPanel } from '../tasks/TaskDeliberationsPanel.tsx';
+import { TaskAdministrativeOperationsPanel } from '../tasks/TaskAdministrativeOperationsPanel.tsx';
+import { TaskLinksPanel } from '../tasks/TaskLinksPanel.tsx';
 import { TaskLifecyclePanel } from '../tasks/TaskLifecyclePanel.tsx';
 import { ImageGalleryPanel } from '../tasks/ImageGalleryPanel.tsx';
 import { PriorityBadge, StatusBadge } from '../tasks/task-ui.tsx';
@@ -38,8 +42,19 @@ export function TaskDetailPage() {
   }, [request, id]);
   useEffect(() => {
     load().catch((cause) => setError(cause.message));
-    if (canManage) request('/users').then((response) => response.json()).then((json) => setUsers(json.data?.users ?? []));
-  }, [load, request, canManage]);
+  }, [load]);
+  const assignmentTeamId = task?.team?.id;
+  useEffect(() => {
+    if (!canManage || !assignmentTeamId) return;
+    let active = true;
+    void request(`/tasks/eligible-assignees?teamId=${encodeURIComponent(assignmentTeamId)}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const json = await response.json();
+        if (active) setUsers(json.data?.users ?? []);
+      }).catch(() => { if (active) setUsers([]); });
+    return () => { active = false; };
+  }, [request, canManage, assignmentTeamId, task?.cycle?.version]);
   const mutate = async (path, data, method = 'POST') => {
     setBusy(true);
     setError('');
@@ -128,6 +143,10 @@ export function TaskDetailPage() {
       <TaskMetrics cycle={currentCycle} assignment={currentAssignment} policy={policy} />
       <TaskLifecyclePanel task={task} cycle={currentCycle} canManage={canManage} busy={busy} mutate={mutate} />
       <ImageGalleryPanel taskId={task.id} cycleVersion={currentCycle.version} />
+      <TaskDiligencesPanel taskId={task.id} version={currentCycle.version} />
+      <TaskDeliberationsPanel taskId={task.id} version={currentCycle.version} />
+      <TaskAdministrativeOperationsPanel taskId={task.id} version={currentCycle.version} />
+      <TaskLinksPanel key={task.id} taskId={task.id} version={currentCycle.version} />
       <TaskAttachmentsPanel taskId={task.id} cycle={currentCycle} upload={upload} request={request} files={executionFiles} setFiles={setExecutionFiles} progress={executionProgress} setProgress={setExecutionProgress} uploading={executionUploading} setUploading={setExecutionUploading} own={own} policy={policy} status={currentCycle.status} load={load} />
 
       <div className="mt-6 grid gap-5 lg:grid-cols-2">
@@ -169,181 +188,6 @@ function TaskMetrics({ cycle, assignment, policy }) {
           <Info icon={CalendarClock} label="Prazo do calendário" value={localeDate(cycle.deadlineAt)} />
           <Info label="Atrasada" value={cycle.overdue ? 'Sim' : 'Não'} />
         </>
-      )}
-    </section>
-  );
-}
-
-function TaskAttachmentsPanel({ taskId, cycle, upload, request, files, setFiles, progress, setProgress, uploading, setUploading, own, policy, status, load, busy: pageBusy = false }) {
-  const [attachments, setAttachments] = useState([]);
-  const [attachmentsError, setAttachmentsError] = useState('');
-  const [downloading, setDownloading] = useState<string | null>(null);
-  const [removing, setRemoving] = useState(null);
-  const [removeReason, setRemoveReason] = useState('');
-
-  useEffect(() => {
-    request(`/task-uploads/tasks/${taskId}`).then(async (response) => {
-      const json = await response.json();
-      if (response.ok) setAttachments(json.data?.attachments ?? []);
-      else setAttachmentsError(json.error?.message ?? 'Não foi possível carregar anexos.');
-    }).catch(() => setAttachmentsError('Não foi possível carregar anexos.'));
-  }, [request, taskId]);
-
-  const selectFiles = (event) => {
-    const selected = Array.from(event.target.files ?? []);
-    setFiles(selected);
-    event.target.value = '';
-  };
-
-  const sendFiles = async () => {
-    if (files.length === 0) return;
-    setUploading(true);
-    try {
-      const stagedIds = [];
-      for (const file of files) {
-        const form = new FormData();
-        form.append('attachment', file);
-        const response = await upload('/task-uploads/staged', form, {
-          headers: { 'idempotency-key': crypto.randomUUID() },
-          onProgress: (value) => setProgress((current) => ({ ...current, [file.name]: value })),
-        });
-        const json = await response.json();
-        if (!response.ok) throw new Error(json.error?.message ?? 'Não foi possível enviar o anexo.');
-        stagedIds.push(json.data.id);
-      }
-      const response = await request(`/task-uploads/tasks/${taskId}/attachments`, {
-        method: 'POST',
-        headers: { 'idempotency-key': crypto.randomUUID(), 'content-type': 'application/json' },
-        body: JSON.stringify({ stagedIds, expectedVersion: cycle.version }),
-      });
-      const json = await response.json();
-      if (!response.ok) throw new Error(json.error?.message ?? 'Não foi possível associar anexos.');
-      setFiles([]);
-      setProgress({});
-      setUploading(false);
-      await load();
-    } catch (cause) {
-      setUploading(false);
-      console.error(cause);
-    }
-  };
-
-  const download = async (attachment) => {
-    setDownloading(attachment.id);
-    try {
-      const response = await request(`/task-uploads/${attachment.id}/content`);
-      if (!response.ok) throw new Error('Não foi possível baixar o anexo.');
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = attachment.originalName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch (cause) {
-      console.error(cause);
-    } finally {
-      setDownloading(null);
-    }
-  };
-
-  const confirmRemove = async () => {
-    if (removeReason.trim().length < 5) return;
-    setRemoving(null);
-    try {
-      const response = await request(`/task-uploads/${removing.id}`, {
-        method: 'DELETE',
-        headers: { 'idempotency-key': crypto.randomUUID() },
-        body: JSON.stringify({ reason: removeReason }),
-      });
-      if (!response.ok) throw new Error('Não foi possível remover o anexo.');
-      setRemoveReason('');
-      await load();
-    } catch (cause) {
-      console.error(cause);
-    }
-  };
-
-  const initial = attachments.filter((a) => a.origin === 'INITIAL');
-  const execution = attachments.filter((a) => a.origin === 'EXECUTION');
-
-  return (
-    <section className="mt-7 rounded-2xl border border-border bg-white p-5 sm:p-6" aria-labelledby="task-attachments-title">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 id="task-attachments-title" className="text-xl font-extrabold">Anexos da tarefa</h2>
-          <p className="mt-1 text-sm text-muted">Arquivos vinculados ao ciclo de execução.</p>
-        </div>
-      </div>
-
-      {own && status === 'IN_PROGRESS' && policy === 'RUNNING_CLOCK' && (
-        <div className="mt-5 rounded-xl border border-dashed border-brand-700 bg-brand-100/40 p-4">
-          <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-border bg-white px-4 py-2 font-normal text-sm hover:bg-brand-50 focus-within:ring-2 focus-within:ring-brand-700">
-            <span>Selecionar arquivos de execução</span>
-            <input className="sr-only" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx" onChange={selectFiles} disabled={uploading} />
-          </label>
-          <p className="mt-2 text-xs text-muted">JPG, JPEG, PNG, WEBP, PDF, DOC, DOCX.</p>
-          {files.length > 0 && (
-            <div className="mt-3 grid gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {files.map((file) => (
-                <article key={file.name} className="overflow-hidden rounded-xl border border-border bg-white p-2">
-                  <span className="text-xs font-bold truncate block">{file.name}</span>
-                  {progress[file.name] != null && <span className="text-xs text-muted">({progress[file.name]}%)</span>}
-                </article>
-              ))}
-            </div>
-          )}
-          <button type="button" disabled={uploading} onClick={sendFiles} className="action-primary mt-4"><span>Enviar anexos de execução ({files.length})</span></button>
-        </div>
-      )}
-
-      {attachmentsError && <p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-danger">{attachmentsError}</p>}
-
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        {initial.length > 0 && (
-          <section className="rounded-xl border border-border bg-white p-4">
-            <h3 className="text-sm font-bold text-brand-700 mb-3">Anexos iniciais</h3>
-            <div className="space-y-2">
-              {initial.map((item) => (
-                <article key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-lg border border-border bg-background">
-                  <div className="flex items-center gap-2"><button type="button" disabled={downloading === item.id} aria-label={`Baixar ${item.originalName}`} onClick={() => download(item)}><Download size={16} className="text-muted hover:text-brand-700" /></button><span className="text-sm truncate">{item.originalName}</span></div>
-                  <span className="text-xs text-muted">{item.mimeType} · {Math.round(item.sizeBytes / 1024)} KB</span>
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
-        {execution.length > 0 && (
-          <section className="rounded-xl border border-border bg-white p-4">
-            <h3 className="text-sm font-bold text-brand-700 mb-3">Anexos de execução</h3>
-            <div className="space-y-2">
-              {execution.map((item) => (
-                <article key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-lg border border-border bg-background">
-                  <div className="flex items-center gap-2"><button type="button" disabled={downloading === item.id} aria-label={`Baixar ${item.originalName}`} onClick={() => download(item)}><Download size={16} className="text-muted hover:text-brand-700" /></button><span className="text-sm truncate">{item.originalName}</span></div>
-                  <span className="text-xs text-muted">{item.mimeType} · {Math.round(item.sizeBytes / 1024)} KB</span>
-                  {own && <button type="button" onClick={() => { setRemoving(item); setRemoveReason(''); }} className="mt-1 inline-flex min-h-9 items-center gap-1 text-xs font-bold text-danger"><Trash2 size={16} />Remover</button>}
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
-        {(initial.length === 0 && execution.length === 0) && <p className="mt-3 text-sm text-muted">Nenhum anexo vinculado a este ciclo.</p>}
-      </div>
-
-      {removing && (
-        <div ref={null} role="dialog" aria-modal="true" aria-labelledby="remove-attachment-title" className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-            <h3 id="remove-attachment-title" className="text-lg font-extrabold">Remover este anexo?</h3>
-            <p className="mt-2 text-sm text-muted">Ele deixará de aparecer na galeria, mas o arquivo e a auditoria serão preservados.</p>
-            <textarea className="field mt-4" value={removeReason} onChange={(event) => setRemoveReason(event.target.value)} minLength={5} placeholder="Justificativa obrigatória" aria-label="Justificativa da remoção" />
-            <div className="mt-4 flex flex-wrap justify-end gap-2">
-              <button type="button" className="action-secondary" onClick={() => { setRemoving(null); setRemoveReason(''); }}>Cancelar</button>
-              <button type="button" className="action-danger" disabled={pageBusy || removeReason.trim().length < 5} onClick={confirmRemove}><Trash2 size={18} />Confirmar remoção</button>
-            </div>
-          </div>
-        </div>
       )}
     </section>
   );
@@ -448,75 +292,6 @@ function TextAction({ label, button, onSubmit, busy }) {
       <textarea aria-label={label} placeholder={label} minLength={10} required value={value} onChange={(event) => setValue(event.target.value)} className="field" />
       <button disabled={busy} className="action-primary mt-3"><Check size={18} />{button}</button>
     </form>
-  );
-}
-function AssignmentForm({ users, version, onSubmit, busy, policy, isReassignment = false }) {
-  return (
-    <form onSubmit={(event) => {
-      event.preventDefault();
-      const data = Object.fromEntries(new FormData(event.currentTarget));
-      const payload: any = { ...data, expectedVersion: version };
-      if (policy === 'RUNNING_CLOCK') {
-        payload.acceptanceDurationMinutes = Number(data.acceptanceDurationMinutes);
-        payload.executionDurationMinutes = Number(data.executionDurationMinutes);
-      } else {
-        payload.deadlineAt = new Date(String(data.deadlineAt)).toISOString();
-      }
-      onSubmit(payload);
-    }} className="space-y-3">
-      <select aria-label="Responsável" name="userId" required className="field">
-        <option value="">Selecione o responsável</option>
-        {users.filter((item) => item.isActive).map((item) => <option value={item.id} key={item.id}>{item.name} · {getRoleLabel(item.role)}</option>)}
-      </select>
-      {policy === 'RUNNING_CLOCK' && (
-        <>
-          <Field label="Prazo para aceite (horas)">
-            <select name="acceptanceDurationMinutes" defaultValue="240" className="field">
-              <option value="60">1 hora</option>
-              <option value="120">2 horas</option>
-              <option value="240">4 horas</option>
-              <option value="480">8 horas</option>
-              <option value="720">12 horas</option>
-              <option value="1440">24 horas</option>
-            </select>
-          </Field>
-          <Field label="Prazo de execução (dias)">
-            <select name="executionDurationMinutes" defaultValue="1440" className="field">
-              <option value="720">Meio dia (12 horas)</option>
-              <option value="1440">1 dia (24 horas)</option>
-              <option value="2880">2 dias (48 horas)</option>
-              <option value="4320">3 dias (72 horas)</option>
-              <option value="7200">5 dias (120 horas)</option>
-            </select>
-          </Field>
-        </>
-      )}
-      {policy === 'LEGACY_CALENDAR' && (
-        <Field label="Prazo do calendário">
-          <input aria-label="Prazo" name="deadlineAt" type="datetime-local" required className="field" />
-        </Field>
-      )}
-      <textarea
-        aria-label="Justificativa"
-        name="reason"
-        placeholder={isReassignment ? 'Justificativa da reatribuição (obrigatória)' : 'Justificativa (opcional)'}
-        required={isReassignment}
-        minLength={isReassignment ? 5 : undefined}
-        className="field"
-      />
-      <button disabled={busy} className="action-primary">
-        <UserRound size={18} />
-        {isReassignment ? 'Confirmar reatribuição' : 'Confirmar atribuição'}
-      </button>
-    </form>
-  );
-}
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block text-sm font-bold">
-      {label}
-      <div className="mt-2 [&>*]:min-h-11 [&>*]:w-full [&>*]:rounded-xl [&>*]:border [&>*]:border-border [&>*]:px-3 [&>*]:py-2 [&>*]:font-normal [&>*]:outline-none focus-within:[&>*]:ring-2 focus-within:[&>*]:ring-brand-700">{children}</div>
-    </label>
   );
 }
 function EditForm({ cycle, task, onSubmit, busy }) {

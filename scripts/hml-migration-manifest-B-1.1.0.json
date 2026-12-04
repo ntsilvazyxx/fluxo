@@ -1,0 +1,19 @@
+{
+  "version": "B-1.1.0",
+  "baseline": {
+    "manifestSha256": "f7a6c5f97328d1be447a9a3ba7915a9059c72b43fb169e80e7324c3ce2185f8a",
+    "migrations": 14,
+    "instructions": 198,
+    "structureSha256": "1b9c693c4a92a497a2920aff8c8e7b2d442733e89ab0c3553d2143eae9179970"
+  },
+  "incremental": [
+    {
+      "name": "20261203150000_task_links",
+      "sha256": "5d59cbf14861c52c285f63fc72a4a443028870a2e32a2c223fc9e30f08f9affe",
+      "instructions": 1,
+      "referenceTables": [
+        "tasks"
+      ]
+    }
+  ]
+}

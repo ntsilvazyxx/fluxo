@@ -37,8 +37,8 @@ suite('Fase 8 - autorização de indicadores no MariaDB real', () => {
     } finally { await prisma.$disconnect(); }
   });
 
-  it('bloqueia Técnico e ADMIN MASTER inclusive no acesso direto', async () => {
-    for (const actor of [users.technician, users.admin]) {
+  it('bloqueia Técnico inclusive no acesso direto', async () => {
+    for (const actor of [users.technician]) {
       const accessToken = await token(actor);
       for (const path of ['/api/v1/dashboard', '/api/v1/reports']) {
         const response = await request(app).get(path).set('authorization', `Bearer ${accessToken}`);
@@ -47,8 +47,8 @@ suite('Fase 8 - autorização de indicadores no MariaDB real', () => {
     }
   });
 
-  it('permite as rotas a Secretário e Gestor dentro de seu escopo', async () => {
-    for (const actor of [users.secretary, users.manager]) {
+  it('permite as rotas a ADMIN MASTER, Secretário e Gestor dentro de seu escopo', async () => {
+    for (const actor of [users.admin, users.secretary, users.manager]) {
       const accessToken = await token(actor);
       const dashboard = await request(app).get('/api/v1/dashboard').set('authorization', `Bearer ${accessToken}`);
       const report = await request(app).get('/api/v1/reports').set('authorization', `Bearer ${accessToken}`);

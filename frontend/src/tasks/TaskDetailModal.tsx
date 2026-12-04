@@ -39,6 +39,11 @@ import {
 import { TaskLifecyclePanel } from './TaskLifecyclePanel.tsx';
 import { PriorityBadge, StatusBadge } from './task-ui.tsx';
 
+import { TaskDiligencesPanel } from './TaskDiligencesPanel.tsx';
+import { TaskDeliberationsPanel } from './TaskDeliberationsPanel.tsx';
+import { TaskAdministrativeOperationsPanel } from './TaskAdministrativeOperationsPanel.tsx';
+import { TaskLinksPanel } from './TaskLinksPanel.tsx';
+
 export interface TaskDetailModalProps {
   taskId: string | null;
   onClose: () => void;
@@ -138,13 +143,20 @@ export function TaskDetailModal({
   useEffect(() => {
     setLoading(true);
     load();
-    if (canManage) {
-      request('/users')
-        .then((response) => response.json())
-        .then((json) => setUsers(json.data?.users ?? []))
-        .catch(() => {});
-    }
-  }, [load, canManage, request]);
+  }, [load]);
+
+  const assignmentTeamId = task?.team?.id;
+  useEffect(() => {
+    if (!canManage || !assignmentTeamId) return;
+    let active = true;
+    void request(`/tasks/eligible-assignees?teamId=${encodeURIComponent(assignmentTeamId)}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const json = await response.json();
+        if (active) setUsers(json.data?.users ?? []);
+      }).catch(() => { if (active) setUsers([]); });
+    return () => { active = false; };
+  }, [canManage, request, assignmentTeamId, task?.cycle?.version]);
 
   // 2. Foco inicial e captura (focus trap) e gerenciamento de Escape e Scroll lock
   useEffect(() => {
@@ -1063,6 +1075,7 @@ export function TaskDetailModal({
               <ImageGalleryPanel taskId={task.id} cycleVersion={currentCycle.version} />
 
               {/* Painel de anexos */}
+              <TaskLinksPanel key={task.id} taskId={task.id} version={currentCycle.version} onChange={onTaskUpdated} />
               <TaskAttachmentsPanel
                 taskId={task.id}
                 cycle={currentCycle}
@@ -1077,7 +1090,7 @@ export function TaskDetailModal({
                 own={own}
                 policy={policy}
                 status={currentCycle.status}
-                load={load}
+                load={async () => { await load(); onTaskUpdated?.(); }}
                 busy={busy}
               />
 
@@ -1102,6 +1115,9 @@ export function TaskDetailModal({
                 </section>
               )}
 
+              <TaskDiligencesPanel key={'diligences-' + task.id} taskId={task.id} version={currentCycle.version} />
+              <TaskDeliberationsPanel key={task.id} taskId={task.id} version={currentCycle.version} />
+              <TaskAdministrativeOperationsPanel key={'administrative-' + task.id} taskId={task.id} version={currentCycle.version} />
               {/* Histórico de solicitações e prazos */}
               <RequestHistory cycle={cycle} />
             </>

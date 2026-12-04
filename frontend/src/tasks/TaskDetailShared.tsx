@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { formatBytes } from './TaskCreateModal.tsx';
 import { getRoleLabel } from '../auth/roles.ts';
 
 export const key = () => crypto.randomUUID();
@@ -255,6 +256,8 @@ export function AssignmentForm({
   onCancel?: () => void;
   submitLabel?: string;
 }) {
+  const [assigneeId, setAssigneeId] = useState('');
+  const selectedAssignee = users.find((item) => item.id === assigneeId);
   return (
     <form
       onSubmit={(event) => {
@@ -271,16 +274,17 @@ export function AssignmentForm({
       }}
       className="space-y-3"
     >
-      <select aria-label="Responsável" name="userId" required className="field">
+      <select aria-label="Responsável" name="userId" required className="field" value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)}>
         <option value="">{isReassignment ? 'Selecione o novo responsável' : 'Selecione o responsável'}</option>
         {users
           .filter((item) => item.isActive)
           .map((item) => (
             <option value={item.id} key={item.id}>
-              {item.name} · {getRoleLabel(item.role)}
+              {item.name} · {getRoleLabel(item.role)}{Number.isInteger(item.activeCount) ? ` · ${item.activeCount} ativas` : ''}
             </option>
           ))}
       </select>
+      {selectedAssignee?.overloaded && <p role="status" className="text-sm text-amber-800">O responsável tem {selectedAssignee.activeCount} atribuições ativas. Você pode continuar a atribuição.</p>}
       {policy === 'RUNNING_CLOCK' && (
         <>
           <Field label="Prazo para aceite (horas)">
@@ -467,6 +471,19 @@ export function TaskAttachmentsPanel({
   const [removing, setRemoving] = useState<any>(null);
   const [removeReason, setRemoveReason] = useState('');
   const [isExpanded, setIsExpanded] = useState(true);
+  const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
+  const [maxBytes, setMaxBytes] = useState<number>();
+  const [listVersion, setListVersion] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void request('/task-uploads/config').then(async (response: Response) => {
+      if (!response.ok) return;
+      const { data } = await response.json();
+      if (active && Number.isSafeInteger(data?.maxBytes)) setMaxBytes(data.maxBytes);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [request]);
 
   useEffect(() => {
     request(`/task-uploads/tasks/${taskId}`)
@@ -476,19 +493,26 @@ export function TaskAttachmentsPanel({
         else setAttachmentsError(json.error?.message ?? 'Não foi possível carregar anexos.');
       })
       .catch(() => setAttachmentsError('Não foi possível carregar anexos.'));
-  }, [request, taskId]);
+  }, [request, taskId, listVersion]);
 
   const selectFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
-    setFiles(selected);
     event.target.value = '';
+    const oversized = maxBytes && selected.find((file) => file.size > maxBytes);
+    if (oversized) {
+      setAttachmentsError(`O arquivo "${oversized.name}" excede o limite de ${formatBytes(maxBytes!)}.`);
+      return;
+    }
+    setAttachmentsError('');
+    setFiles(selected);
   };
 
   const sendFiles = async () => {
     if (files.length === 0) return;
     setUploading(true);
+    setAttachmentsError('');
+    const stagedIds: string[] = [];
     try {
-      const stagedIds = [];
       for (const file of files) {
         const form = new FormData();
         form.append('attachment', file);
@@ -509,21 +533,30 @@ export function TaskAttachmentsPanel({
       if (!response.ok) throw new Error(json.error?.message ?? 'Não foi possível associar anexos.');
       setFiles([]);
       setProgress({});
-      setUploading(false);
+      setListVersion((value) => value + 1);
       await load();
     } catch (cause) {
+      await Promise.allSettled(stagedIds.map((id) => request(`/task-uploads/staged/${id}`, { method: 'DELETE' })));
+      setAttachmentsError(cause instanceof Error ? cause.message : 'Não foi possível enviar os anexos.');
+    } finally {
       setUploading(false);
-      console.error(cause);
     }
   };
 
-  const download = async (attachment: any) => {
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+
+  const previewable = (item: any) => ['image/jpeg', 'image/png', 'image/webp'].includes(item.mimeType) && item.verificationStatus === 'VERIFIED';
+  const download = async (attachment: any, showPreview = false) => {
     setDownloading(attachment.id);
     try {
       const response = await request(`/task-uploads/${attachment.id}/content`);
       if (!response.ok) throw new Error('Não foi possível baixar o anexo.');
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
+      if (showPreview) {
+        setPreview({ url, name: attachment.originalName });
+        return;
+      }
       const a = document.createElement('a');
       a.href = url;
       a.download = attachment.originalName;
@@ -532,7 +565,7 @@ export function TaskAttachmentsPanel({
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch (cause) {
-      console.error(cause);
+      setAttachmentsError(cause instanceof Error ? cause.message : 'Não foi possível baixar o anexo.');
     } finally {
       setDownloading(null);
     }
@@ -544,14 +577,15 @@ export function TaskAttachmentsPanel({
     try {
       const response = await request(`/task-uploads/${removing.id}`, {
         method: 'DELETE',
-        headers: { 'idempotency-key': crypto.randomUUID() },
+        headers: { 'idempotency-key': crypto.randomUUID(), 'content-type': 'application/json' },
         body: JSON.stringify({ reason: removeReason }),
       });
       if (!response.ok) throw new Error('Não foi possível remover o anexo.');
       setRemoveReason('');
+      setListVersion((value) => value + 1);
       await load();
     } catch (cause) {
-      console.error(cause);
+      setAttachmentsError(cause instanceof Error ? cause.message : 'Não foi possível remover o anexo.');
     }
   };
 
@@ -580,7 +614,6 @@ export function TaskAttachmentsPanel({
 
       {isExpanded && (
         <div className="mt-3 space-y-3">
-          <p className="text-xs text-muted">Arquivos vinculados ao ciclo de execução.</p>
 
           {own && status === 'IN_PROGRESS' && policy === 'RUNNING_CLOCK' && (
             <div className="rounded-xl border border-dashed border-brand-700 bg-brand-100/40 p-3.5">
@@ -615,76 +648,52 @@ export function TaskAttachmentsPanel({
           {attachmentsError && <p role="alert" className="rounded-lg bg-red-50 p-2.5 text-xs text-danger">{attachmentsError}</p>}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            {initial.length > 0 && (
-              <section className="rounded-lg border border-border bg-slate-50/50 p-3">
-                <h4 className="text-xs font-bold text-brand-700 mb-2">Anexos iniciais</h4>
-                <div className="space-y-1.5">
-                  {initial.map((item) => (
-                    <article key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-md border border-border bg-white text-xs">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <button
-                          type="button"
-                          disabled={downloading === item.id}
-                          aria-label={`Baixar ${item.originalName}`}
-                          onClick={() => download(item)}
-                          className="text-muted hover:text-brand-700 shrink-0"
-                        >
-                          <Download size={14} />
+            {[
+              { title: 'Anexos iniciais', items: initial },
+              { title: 'Anexos de execução', items: execution },
+            ].filter(({ items }) => items.length > 0).map(({ title, items }) => (
+              <section key={title} className="rounded-lg border border-border bg-slate-50/50 p-3">
+                <h4 className="mb-2 text-xs font-bold text-brand-700">{title}</h4>
+                <div className="space-y-2">
+                  {items.map((item) => (
+                    <article key={item.id} className="space-y-1 rounded-md border border-border bg-white p-2 text-xs">
+                      <p className="break-all font-medium">{item.originalName}</p>
+                      <p className="text-[11px] text-muted">
+                        {formatBytes(item.sizeBytes)} · {item.uploadedBy?.name} · {localeDate(item.createdAt)}
+                        {item.origin === 'EXECUTION' && ` · Ciclo ${item.cycleNumber}`}
+                        {' · '}{item.verificationStatus === 'VERIFIED' ? 'Verificado' : 'Pendente'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-3 text-brand-700">
+                        <button type="button" disabled={downloading === item.id} aria-label={`Baixar ${item.originalName}`}
+                          onClick={() => void download(item)} className="inline-flex min-h-8 items-center gap-1">
+                          <Download size={14} aria-hidden="true" /> Baixar
                         </button>
-                        <span className="truncate font-medium">{item.originalName}</span>
-                      </div>
-                      <span className="text-[11px] text-muted shrink-0">{Math.round(item.sizeBytes / 1024)} KB</span>
-                    </article>
-                  ))}
-                </div>
-              </section>
-            )}
-            {execution.length > 0 && (
-              <section className="rounded-lg border border-border bg-slate-50/50 p-3">
-                <h4 className="text-xs font-bold text-brand-700 mb-2">Anexos de execução</h4>
-                <div className="space-y-1.5">
-                  {execution.map((item) => (
-                    <article key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-md border border-border bg-white text-xs">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <button
-                          type="button"
-                          disabled={downloading === item.id}
-                          aria-label={`Baixar ${item.originalName}`}
-                          onClick={() => download(item)}
-                          className="text-muted hover:text-brand-700 shrink-0"
-                        >
-                          <Download size={14} />
-                        </button>
-                        <span className="truncate font-medium">{item.originalName}</span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[11px] text-muted">{Math.round(item.sizeBytes / 1024)} KB</span>
-                        {own && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRemoving(item);
-                              setRemoveReason('');
-                            }}
-                            className="text-danger hover:text-red-700 font-semibold"
-                            title="Remover anexo"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        )}
+                        {previewable(item) && <button className="min-h-8" type="button" aria-label={`Visualizar ${item.originalName}`}
+                          onClick={() => void download(item, true)}>Visualizar</button>}
+                        {item.canRemove && <button type="button" aria-label={`Remover ${item.originalName}`}
+                          onClick={() => { setRemoving(item); setRemoveReason(''); }}
+                          className="inline-flex min-h-8 items-center gap-1 text-danger">
+                          <Trash2 size={14} aria-hidden="true" /> Remover
+                        </button>}
                       </div>
                     </article>
                   ))}
                 </div>
               </section>
-            )}
+            ))}
             {initial.length === 0 && execution.length === 0 && (
-              <p className="mt-2 text-xs text-muted sm:col-span-2">Nenhum arquivo anexado a este ciclo.</p>
+              <p className="mt-2 text-xs text-muted sm:col-span-2">Nenhum arquivo anexado a esta tarefa.</p>
             )}
           </div>
         </div>
       )}
 
+      {preview && <div role="dialog" aria-modal="true" aria-label={`Visualizar ${preview.name}`} className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4">
+        <div className="space-y-3 rounded-xl bg-white p-4">
+          <img src={preview.url} alt={preview.name} className="max-h-[75vh] max-w-[85vw] object-contain" />
+          <button className="action-secondary" type="button" autoFocus onClick={() => setPreview(null)}>Fechar visualização</button>
+        </div>
+      </div>}
       {removing && (
         <div role="dialog" aria-modal="true" aria-labelledby="remove-attachment-title" className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">

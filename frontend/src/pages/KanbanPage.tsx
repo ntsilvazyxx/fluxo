@@ -581,7 +581,7 @@ export function KanbanPage() {
                       <div className="space-y-3 flex-1 min-h-[60px]">
                         {items.map((task) => (
                           <SortableTaskCard
-                            key={task.id}
+                            key={`${status}:${task.id}`}
                             task={task}
                             compact
                             personal={!managerial}

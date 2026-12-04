@@ -11,6 +11,9 @@ import { createEmailSender } from '../../src/modules/outbox/outbox.sender.js';
 import { createOutboxService } from '../../src/modules/outbox/outbox.service.js';
 import { hashOpaqueToken } from '../../src/shared/security/tokens.js';
 import { fixtures } from '../../testing/integration/fixtures.js';
+import { HML_TEST_DATABASE } from '../../src/config/hml.js';
+import { readApprovedHmlStructure } from '../../src/infrastructure/database/hml-schema-versioned.js';
+import { loadIncrementalPlan } from '../../../scripts/hml-incremental-plan.mjs';
 import { testDatabase } from '../../testing/integration/context.js';
 
 describe('Fase 9 estabilização - recuperação com transporte local', { skip: process.env.RUN_DATABASE_INTEGRATION !== '1' }, () => {
@@ -19,16 +22,33 @@ describe('Fase 9 estabilização - recuperação com transporte local', { skip: 
   const cookie = (response) => response.headers['set-cookie'][0].split(';')[0];
   before(async () => {
     ({ prisma } = await testDatabase()); data = await fixtures(prisma);
+    for (const user of [data.users.admin, data.users.technician, data.users.secretary]) {
+      await prisma.user.update({ where: { id: user.id }, data: {
+        recoveryEmailVerified: user.emailNormalized, recoveryEmailVerifiedAt: new Date(),
+      } });
+    }
     config = { ...integrationConfig(), authDataEncryptionKey: randomBytes(32).toString('hex'), loginMaxAttempts: 200, cookieSecure: false };
     app = createApp({ prisma, config });
   });
   after(async () => { await prisma?.$disconnect(); });
   it('migração compensatória mantém cadeia de checksums e arquivos MFA fora do cliente ativo', async () => {
     const rows = await prisma.$queryRaw`SELECT migration_name AS name, checksum, finished_at AS finished, rolled_back_at AS rolledBack FROM _prisma_migrations ORDER BY migration_name`;
-    for (const row of rows) {
-      assert.ok(row.finished); assert.equal(row.rolledBack, null);
-      const checksum = createHash('sha256').update(readFileSync(`prisma/migrations/${row.name}/migration.sql`)).digest('hex');
-      assert.equal(row.checksum, checksum);
+    const hml = process.env.INTEGRATION_DATABASE_NAME === HML_TEST_DATABASE;
+    const plan = hml ? loadIncrementalPlan() : null;
+    if (hml) {
+      const expected = readApprovedHmlStructure(HML_TEST_DATABASE)?.migrations ?? plan.baseline.migrations;
+      assert.equal(rows.length, expected);
+    }
+    for (const [index, row] of rows.entries()) {
+      assert.ok(row.finished);
+      assert.equal(row.rolledBack, null);
+      if (hml) {
+        assert.equal(row.name, plan.files[index]?.name);
+        assert.equal(row.checksum, plan.files[index].sha256);
+      } else {
+        const checksum = createHash('sha256').update(readFileSync(`prisma/migrations/${row.name}/migration.sql`)).digest('hex');
+        assert.equal(row.checksum, checksum);
+      }
     }
     assert.ok(rows.some((row) => row.name === '20261112233000_auth_mfa_sessions'));
     assert.ok(rows.some((row) => row.name === '20261113001000_retire_mfa_preserve_history'));
@@ -76,8 +96,8 @@ describe('Fase 9 estabilização - recuperação com transporte local', { skip: 
     assert.equal(failed.body.error.code, unknown.body.error.code); assert.equal(failed.body.error.message, unknown.body.error.message);
     assert.equal((await request(limited).post('/api/v1/auth/login').send({ email: data.users.admin.emailNormalized, password: data.password })).status, 429);
   });
-  it('quatro perfis mantêm permissões, ADMIN sem acesso gerencial e Gestor sem IDOR entre equipes', async () => {
-    for (const [role, managerial] of [['admin', false], ['secretary', true], ['manager', true], ['technician', false]]) {
+  it('quatro perfis mantêm acesso a indicadores e Gestor não acessa outra equipe', async () => {
+    for (const [role, managerial] of [['admin', true], ['secretary', true], ['manager', true], ['technician', false]]) {
       const response = await login(role); assert.equal(response.status, 200);
       const access = response.body.data.accessToken;
       for (const route of ['/dashboard', '/reports']) assert.equal((await request(app).get(`/api/v1${route}`).set('authorization', `Bearer ${access}`)).status, managerial ? 200 : 403);

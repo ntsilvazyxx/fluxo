@@ -1,4 +1,4 @@
-import { Archive, Columns3, Users, UsersRound } from 'lucide-react';
+import { Archive, ClipboardList, Columns3, FileCheck, Users, UsersRound } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { NavItem } from './NavItem.tsx';
 
@@ -12,6 +12,11 @@ export function NavHorizontal() {
     { to: '/kanban', label: 'Kanban', icon: Columns3, end: true },
     { to: '/historico', label: 'Arquivadas', icon: Archive },
     ...(canManageUsers ? [{ to: '/usuarios', label: 'Usuários', icon: Users }] : []),
+    ...(['SECRETARY', 'MANAGER'].includes(roleCode) ? [
+      { to: '/deliberacoes', label: 'Deliberações', icon: FileCheck },
+    ] : []),
+    ...(['SECRETARY', 'MANAGER', 'TECHNICIAN'].includes(roleCode) ? [{ to: '/diligencias', label: 'Diligências', icon: ClipboardList }] : []),
+    ...(['SECRETARY', 'MANAGER', 'ADMIN_MASTER'].includes(roleCode) ? [{ to: '/processos-e-prazos', label: 'Processos e Prazos', icon: ClipboardList }] : []),
     { to: '/equipes', label: 'Equipes', icon: UsersRound },
   ];
 

@@ -4,6 +4,7 @@ const child = spawn(process.execPath, ['--test'], {
   stdio: 'inherit',
   env: {
     ...process.env,
+    FLUXO_ENV: 'UNIT',
     DATABASE_URL: '',
     TEST_DATABASE_URL: '',
     RUN_DATABASE_INTEGRATION: '0',

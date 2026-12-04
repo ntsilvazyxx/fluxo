@@ -26,7 +26,7 @@ describe('Kanban unificado - escopo pessoal e filtros no MariaDB', { skip: proce
   }
   before(async () => {
     ({ prisma } = await testDatabase()); data = await fixtures(prisma); foreign = await fixtures(prisma);
-    app = createApp({ prisma, config: { loginMaxAttempts: 1000 } });
+    app = createApp({ prisma, config: { loginMaxAttempts: 1000, adminTaskCreationEnabled: true } });
     for (const role of ['secretary', 'manager', 'technician', 'admin']) {
       const response = await request(app).post('/api/v1/auth/login').send({ email: data.users[role].emailNormalized, password: data.password });
       assert.equal(response.status, 200); tokens[role] = response.body.data.accessToken;
@@ -58,7 +58,7 @@ describe('Kanban unificado - escopo pessoal e filtros no MariaDB', { skip: proce
       assert.ok(board.body.data.tasks.some((task) => task.id === tasks[role].id));
     }
   });
-  it('Técnico vê somente atribuições próprias e entregas; ADMIN pessoal não recebe tarefas gerenciais', async () => {
+  it('Técnico vê somente atribuições próprias e ADMIN distingue painel gerencial de tarefas pessoais', async () => {
     const mine = await call('technician', 'get', `/my-tasks?search=${data.run}&pageSize=100`);
     assert.equal(mine.status, 200);
     assert.deepEqual(mine.body.data.tasks.map((task) => task.id).sort(), [tasks.waiting.id, tasks.progress.id, tasks.completed.id].sort());
@@ -68,7 +68,7 @@ describe('Kanban unificado - escopo pessoal e filtros no MariaDB', { skip: proce
     assert.equal((await call('technician', 'get', `/tasks/${tasks.pending.id}`)).status, 404);
     const admin = await call('admin', 'get', `/my-tasks?search=${data.run}&pageSize=100`);
     assert.deepEqual(admin.body.data.tasks.map((task) => task.id), [tasks.admin.id]);
-    assert.equal((await call('admin', 'get', '/dashboard')).status, 403);
+    assert.equal((await call('admin', 'get', '/dashboard')).status, 200);
     assert.equal((await call('technician', 'post', '/tasks', {})).status, 403);
   });
   it('busca, equipe, responsável, prioridade, status e prazo combinam sem substituir restrições', async () => {

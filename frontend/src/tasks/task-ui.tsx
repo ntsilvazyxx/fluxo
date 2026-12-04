@@ -5,7 +5,9 @@ import {
   CircleCheck,
   Clock3,
   GripVertical,
+  Link2,
   MessageSquare,
+  Paperclip,
   MoreHorizontal,
   Palette,
   RotateCcw,
@@ -283,6 +285,15 @@ export function TaskCard({
         <h3 className={`mt-2 line-clamp-2 text-sm font-bold leading-5 ${colorConfig.textClass}`} title={c.title}>
           {c.title}
         </h3>
+        {(task.deliberationPending || task.diligence) && <div className="mt-1 flex flex-wrap gap-1 text-xs">
+          {task.deliberationPending && <span className="rounded bg-amber-100 px-2 py-1 text-amber-950">Deliberação pendente</span>}
+          {task.diligence && <span className="rounded bg-amber-100 px-2 py-1 text-amber-950">Diligência {task.diligence.ordinal} de {task.diligence.max}</span>}
+          {task.diligence?.suspended && <span className="rounded bg-slate-100 px-2 py-1 text-slate-800">Análise suspensa</span>}
+          {task.diligence?.overdue && <span className="rounded bg-red-100 px-2 py-1 text-red-900">Diligência vencida</span>}
+          {task.diligence?.pendingClose && <span className="rounded bg-amber-100 px-2 py-1 text-amber-950">Encerramento pendente</span>}
+        </div>}
+        {task.linkCount > 0 && <span className="mr-2 mt-1 inline-flex items-center gap-1 text-xs" aria-label={`${task.linkCount} links`}><Link2 size={13} aria-hidden="true" />{task.linkCount}</span>}
+        {task.attachmentCount > 0 && <span className="mt-1 inline-flex items-center gap-1 text-xs" aria-label={`${task.attachmentCount} anexos`}><Paperclip size={13} aria-hidden="true" />{task.attachmentCount}</span>}
         <p className={`mt-1 truncate text-xs ${colorConfig.mutedClass}`} title={task.team?.name ?? 'Sem equipe'}>
           {task.team?.name ?? 'Sem equipe'}
         </p>

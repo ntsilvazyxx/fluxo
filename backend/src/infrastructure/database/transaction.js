@@ -21,7 +21,9 @@ export function isRetryableTransactionError(error) {
   }
 
   const databaseCode = String(
-    error?.meta?.database_error_code ?? error?.cause?.errno ?? error?.errno ?? '',
+    error?.meta?.database_error_code ??
+      error?.meta?.driverAdapterError?.cause?.originalCode ??
+      error?.cause?.errno ?? error?.errno ?? '',
   );
 
   return RETRYABLE_DATABASE_CODES.has(databaseCode);

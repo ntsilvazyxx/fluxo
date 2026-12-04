@@ -1,9 +1,12 @@
 import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hmlStoragePath } from './hml.js';
 import { validateProductionConfig } from './production-policy.js';
 
 dotenv.config({ path: new URL('../../../.env', import.meta.url), quiet: true });
+
+const hml = process.env.FLUXO_ENV === 'HML';
 
 const parsePort = (value) => {
   const port = Number(value ?? 3001);
@@ -52,6 +55,7 @@ const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const resolveRepositoryPath = (value) => path.resolve(repositoryRoot, value);
 
 export const env = Object.freeze({
+  hml,
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: parsePort(process.env.PORT),
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
@@ -86,9 +90,9 @@ export const env = Object.freeze({
   cookieSecure: process.env.COOKIE_SECURE === '1',
   adminTaskCreationEnabled: process.env.ADMIN_TASK_CREATION_ENABLED === '1',
   imageStoragePath:
-    process.env.IMAGE_STORAGE_PATH ??
+    (hml ? hmlStoragePath('images') : process.env.IMAGE_STORAGE_PATH) ??
     fileURLToPath(new URL('../../storage/images', import.meta.url)),
-  attachmentStoragePath: process.env.ATTACHMENT_STORAGE_PATH ?? fileURLToPath(new URL('../../storage/attachments', import.meta.url)),
+  attachmentStoragePath: (hml ? hmlStoragePath('attachments') : process.env.ATTACHMENT_STORAGE_PATH) ?? fileURLToPath(new URL('../../storage/attachments', import.meta.url)),
   attachmentUploadTimeoutMs: parsePositiveInteger('TASK_FILE_RECEIVE_TIMEOUT_MS', process.env.TASK_FILE_RECEIVE_TIMEOUT_MS, 120000),
   attachmentTechnicalMaxBytes: parsePositiveInteger('TASK_FILE_ATTACHMENT_MAX_BYTES', process.env.TASK_FILE_ATTACHMENT_MAX_BYTES, 20 * 1024 * 1024),
   attachmentUserQuotaBytes: parsePositiveInteger('ATTACHMENT_USER_QUOTA_BYTES', process.env.ATTACHMENT_USER_QUOTA_BYTES, 100 * 1024 * 1024),
@@ -115,7 +119,7 @@ export const env = Object.freeze({
   chatAttachmentStorageEnabled: process.env.CHAT_ATTACHMENT_STORAGE_ENABLED === '1',
   chatAttachmentStorageDriver: process.env.CHAT_ATTACHMENT_STORAGE_DRIVER ?? 'local',
   chatAttachmentStoragePath:
-    (process.env.CHAT_ATTACHMENT_STORAGE_PATH
+    (hml ? hmlStoragePath('chat-attachments') : process.env.CHAT_ATTACHMENT_STORAGE_PATH
       ? resolveRepositoryPath(process.env.CHAT_ATTACHMENT_STORAGE_PATH)
       : fileURLToPath(new URL('../../storage/chat-attachments', import.meta.url))),
   chatAttachmentStorageMaxBytes: parsePositiveInteger(

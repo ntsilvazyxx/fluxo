@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openGuardedIntegration, validateIntegrationEnvironment, writableIntegrationDatabase } from '../../scripts/integration-guard.js';
@@ -12,10 +12,15 @@ export function requireIntegrationClient(client) {
 }
 function isolatedRuntime() {
   if (!runtime) {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'seaf-integration-'));
-    runtime = { root, runId: randomUUID(), jwtAccessSecret: randomBytes(48).toString('hex'), authDataEncryptionKey: randomBytes(32).toString('hex'), imageStoragePath: path.join(root, 'images'), attachmentStoragePath: path.join(root, 'attachments') };
+    const tempRoot = realpathSync.native(os.tmpdir());
+    const root = mkdtempSync(path.join(tempRoot, 'seaf-integration-'));
+    const volumeId = randomUUID();
+    const attachmentStoragePath = path.join(root, 'attachments');
+    mkdirSync(path.join(attachmentStoragePath, 's04'), { recursive: true });
+    writeFileSync(path.join(attachmentStoragePath, '.seaf-task-files-volume'), volumeId, { flag: 'wx' });
+    runtime = { root, runId: randomUUID(), jwtAccessSecret: randomBytes(48).toString('hex'), authDataEncryptionKey: randomBytes(32).toString('hex'), imageStoragePath: path.join(root, 'images'), attachmentStoragePath, volumeId };
     process.once('exit', () => {
-      if (path.dirname(root) === path.resolve(os.tmpdir()) && /^seaf-integration-/.test(path.basename(root))) rmSync(root, { recursive: true, force: true });
+      if (path.dirname(root) === tempRoot && /^seaf-integration-/.test(path.basename(root))) rmSync(root, { recursive: true, force: true });
     });
   }
   return runtime;
@@ -51,8 +56,9 @@ export function integrationConfig(overrides = {}) {
     loginWindowMinutes: 15, loginMaxAttempts: 1000,
     mailFrom: 'seaf@integration.invalid', mailFromName: 'SEAF integração', appBaseUrl: 'http://localhost:5173',
     jwtAccessSecret: isolated.jwtAccessSecret, authDataEncryptionKey: isolated.authDataEncryptionKey,
+    taskFilePhysicalBytes: String(1024 ** 3), taskFilePhysicalMarginBytes: String(64 * 1024 ** 2), taskFileLegacyBytes: '0',
     attachmentStagingTtlMinutes: 60, attachmentTechnicalMaxBytes: 1048576, attachmentUploadTimeoutMs: 300000,
-    ...overrides, mailEnabled: false, imageStoragePath: isolated.imageStoragePath, attachmentStoragePath: isolated.attachmentStoragePath };
+    ...overrides, mailEnabled: false, imageStoragePath: isolated.imageStoragePath, attachmentStoragePath: isolated.attachmentStoragePath, taskFileVolumeId: isolated.volumeId };
 }
 export function createIntegrationApp({ prisma, config = {}, ...options }) {
   requireIntegrationClient(prisma);

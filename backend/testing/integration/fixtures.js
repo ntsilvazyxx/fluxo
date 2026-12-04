@@ -54,7 +54,7 @@ export function factories(prisma) {
       });
     },
     async cycle(taskId, overrides = {}) { return prisma.taskCycle.create({ data: cycleFixtureData(taskId, { title: prefix('Ciclo'), ...overrides }) }); },
-    async assignment(cycleId, userId, assignedById, overrides = {}) { return prisma.taskAssignment.create({ data: { id: randomUUID(), cycleId, userId, assignedById, ...overrides } }); },
+    async assignment(cycleId, userId, assignedById, overrides = {}) { return prisma.taskAssignment.create({ data: { id: randomUUID(), cycleId, userId, assignedById, assignedAt: new Date(), ...overrides } }); },
     async request(cycleId, assignmentId, overrides = {}) { return prisma.taskRequest.create({ data: { id: randomUUID(), cycleId, assignmentId, type: 'RETURN', reason: prefix('Solicitação'), ...overrides } }); },
     async history(actorId, entityId, overrides = {}) { return prisma.auditEvent.create({ data: { id: randomUUID(), actorId, entityType: 'TaskCycle', entityId, action: 'SYNTHETIC_HISTORY', correlationId: randomUUID(), ...overrides } }); },
     async staged(uploadedById, overrides = {}) { return prisma.stagedUpload.create({ data: { id: randomUUID(), uploadedById, originalName: 'fixture.pdf', stagingKey: `staging/${randomUUID()}.upload`, mimeType: 'application/pdf', sizeBytes: 32, checksum: 'a'.repeat(64), expiresAt: new Date(Date.now() + 60000), ...overrides } }); },

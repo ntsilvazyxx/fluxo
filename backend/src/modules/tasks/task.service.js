@@ -3,6 +3,9 @@ import { lockTaskAggregate, runCriticalTransaction } from '../../infrastructure/
 import { AppError } from '../../shared/errors/app-error.js';
 import { executeIdempotent } from '../../shared/http/idempotency.js';
 import { ACTIVE_STATUSES, requireExpectedVersion, TERMINAL_STATUSES, transitionTo } from './task.policy.js';
+import { requireSettledDiligences } from '../diligences/diligence-guard.js';
+import { bindProcess, startProcessOnAcceptance } from '../process-catalog/task-process.js';
+import { administrativeIndicators } from './task-administrative-indicators.js';
 import { presentTask } from './task.presenter.js';
 import { calculateAssignmentMetrics } from '../time-accounting/time-accounting.js';
 import { createDeadlineService } from '../deadline/deadline.service.js';
@@ -35,7 +38,7 @@ async function canManageTeam(client, actor, teamId) {
   if (actor.roleCode !== 'MANAGER') return false;
   return Boolean(await client.teamManager.findFirst({ where: { teamId, userId: actor.userId, endedAt: null } }));
 }
-async function requireManagement(client, request, teamId, reason) {
+export async function requireManagement(client, request, teamId, reason) {
   requireAdminReason(request, reason);
   if (!(await canManageTeam(client, request.auth, teamId))) throw missing();
 }
@@ -180,6 +183,51 @@ async function restartCycle(prisma, request, id, input, key, action, chatLockSer
   });
 }
 
+const activeDeadlineFilter = (deadline) => [
+  { deadlinePolicy: 'LEGACY_CALENDAR', deadlineAt: deadline },
+  { deadlinePolicy: 'RUNNING_CLOCK', status: 'AWAITING_ACCEPTANCE', acceptanceDeadlineAt: deadline },
+  { deadlinePolicy: 'RUNNING_CLOCK', status: 'IN_PROGRESS', executionDeadlineAt: deadline },
+];
+
+async function taskLinksAvailable(client) {
+  if (!client.taskLink) return false;
+  const rows = await client.$queryRaw`
+    SELECT 1 FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_links'
+  `;
+  return rows.length === 1;
+}
+
+const presentLink = (link) => ({ ...link, createdAt: link.createdAt.toISOString(), updatedAt: link.updatedAt.toISOString() });
+
+async function addTaskLink(tx, request, taskId, url) {
+  const link = await tx.taskLink.create({ data: { id: randomUUID(), taskId, url } });
+  await audit(tx, request, { entityType: 'TaskLink', entityId: link.id, action: 'TASK_LINK_CREATED', afterJson: { taskId, url } });
+  return presentLink(link);
+}
+
+const activeWorkload = {
+  endedAt: null,
+  cycle: {
+    closedAt: null,
+    status: { in: ['AWAITING_ACCEPTANCE', 'IN_PROGRESS'] },
+    currentForTask: { is: { deletedAt: null } },
+  },
+};
+const overloadThreshold = 6;
+
+async function reportOverload(tx, taskId, cycle, teamId, assigneeId, assignmentId) {
+  if (await tx.taskAssignment.count({ where: { ...activeWorkload, userId: assigneeId } }) >= overloadThreshold) {
+    const eventType = 'TASK_ASSIGNEE_OVERLOADED';
+    await tx.outboxEvent.create({
+      data: {
+        id: randomUUID(), eventType, payloadJson: { taskId, cycleId: cycle.id, teamId, assignmentId },
+        dedupeKey: `task:${taskId}:${eventType}:${assignmentId}`,
+      },
+    });
+  }
+}
+
 export const createTaskService = ({ prisma, attachmentService, chatService = createChatService({ prisma }), chatLockService = createChatLockService({ prisma }) }) => ({
   async list(actor, filters, mode = 'all') {
     const now = new Date();
@@ -197,9 +245,20 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
       if ((mode === 'mine' || actor.roleCode === 'TECHNICIAN') && filters.responsibleId !== actor.userId) where.id = '__outside_scope__';
       else where.AND.push({ currentCycle: responsibility(filters.responsibleId) });
     }
-    if (filters.deadlineFrom || filters.deadlineTo) cycleFilter.deadlineAt = { ...(filters.deadlineFrom ? { gte: filters.deadlineFrom } : {}), ...(filters.deadlineTo ? { lte: filters.deadlineTo } : {}) };
-    if (filters.overdue === 'true') where.AND.push({ currentCycle: { deadlineAt: { lt: now }, status: { in: ACTIVE_STATUSES } } });
-    if (filters.overdue === 'false') cycleFilter.OR = [{ deadlineAt: null }, { deadlineAt: { gte: now } }, { status: { in: TERMINAL_STATUSES } }];
+    if (filters.deadlineFrom || filters.deadlineTo) {
+      const range = { ...(filters.deadlineFrom && { gte: filters.deadlineFrom }), ...(filters.deadlineTo && { lte: filters.deadlineTo }) };
+      where.AND.push({ currentCycle: { OR: activeDeadlineFilter(range) } });
+    }
+    if (filters.overdue === 'true') {
+      where.AND.push({ currentCycle: { status: { in: ACTIVE_STATUSES }, OR: activeDeadlineFilter({ lt: now }) } });
+    }
+    if (filters.overdue === 'false') {
+      cycleFilter.OR = [
+        ...activeDeadlineFilter(null), ...activeDeadlineFilter({ gte: now }),
+        { deadlinePolicy: 'RUNNING_CLOCK', status: 'PENDING' },
+        { status: { in: TERMINAL_STATUSES } },
+      ];
+    }
     if (filters.search) {
       const numeric = /^\d+$/.test(filters.search) ? BigInt(filters.search) : null;
       where.OR = [{ currentCycle: { title: { contains: filters.search } } }, ...(numeric ? [{ publicNumber: numeric }] : [])];
@@ -207,7 +266,106 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
     if (Object.keys(cycleFilter).length) where.currentCycle = cycleFilter;
     const skip = (filters.page - 1) * filters.pageSize;
     const [total, tasks] = await Promise.all([prisma.task.count({ where }), prisma.task.findMany({ where, include: includeCurrent, orderBy: { updatedAt: 'desc' }, skip, take: filters.pageSize })]);
-    return { tasks: tasks.map(presentTask), meta: { page: filters.page, pageSize: filters.pageSize, total, totalPages: Math.ceil(total / filters.pageSize) } };
+    const attachmentCounts = new Map();
+    if (tasks.length && prisma.taskAttachment) {
+      const attachments = await prisma.taskAttachment.findMany({
+        where: { deletedAt: null, cycle: { taskId: { in: tasks.filter((task) =>
+          ['ADMIN_MASTER', 'SECRETARY', 'MANAGER'].includes(actor.roleCode) ||
+          task.currentCycle?.assignments.some(({ userId, endedAt }) => userId === actor.userId && !endedAt),
+        ).map(({ id }) => id) } } },
+        select: { cycle: { select: { taskId: true } } },
+      });
+      for (const { cycle } of attachments) {
+        attachmentCounts.set(cycle.taskId, (attachmentCounts.get(cycle.taskId) ?? 0) + 1);
+      }
+    }
+    const linkCounts = new Map();
+    if (tasks.length && await taskLinksAvailable(prisma)) {
+      const grouped = await prisma.taskLink.groupBy({
+        by: ['taskId'], where: { taskId: { in: tasks.map(({ id }) => id) } }, _count: { _all: true },
+      });
+      for (const row of grouped) linkCounts.set(row.taskId, row._count._all);
+    }
+    const indicators = await administrativeIndicators(prisma, tasks);
+    return { tasks: tasks.map((task) => ({ ...presentTask(task), ...indicators.get(task.currentCycleId), attachmentCount: attachmentCounts.get(task.id) ?? 0, linkCount: linkCounts.get(task.id) ?? 0 })), meta: { page: filters.page, pageSize: filters.pageSize, total, totalPages: Math.ceil(total / filters.pageSize) } };
+  },
+
+  async linkAvailability() {
+    return taskLinksAvailable(prisma);
+  },
+
+  async listLinks(actor, taskId) {
+    const task = await prisma.task.findFirst({
+      where: { id: taskId, deletedAt: null, ...scopeWhere(actor) },
+      select: { id: true, createdById: true, currentCycle: { select: { closedAt: true, status: true } },
+        parentCycle: { select: { closedAt: true } } },
+    });
+    if (!task) throw missing();
+    const available = await taskLinksAvailable(prisma);
+    if (!available) return { available, canManage: false, links: [] };
+    const canManage = task.createdById === actor.userId &&
+      Boolean(task.currentCycle && !task.currentCycle.closedAt && !TERMINAL_STATUSES.includes(task.currentCycle.status) && !task.parentCycle?.closedAt) &&
+      ['SECRETARY', 'MANAGER', 'ADMIN_MASTER'].includes(actor.roleCode);
+    return { available, canManage, links: await prisma.taskLink.findMany({ where: { taskId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }) };
+  },
+
+  async writeLink(request, taskId, linkId, input, method, key) {
+    return executeIdempotent(prisma, {
+      actorId: request.auth.userId, key, payload: { taskId, linkId, input, method },
+      status: method === 'POST' ? 201 : 200,
+      operation: async (tx) => {
+        const { task, cycle } = await lockCurrent(tx, taskId);
+        await requireManagement(tx, request, task.teamId, input.reason);
+        if (task.createdById !== request.auth.userId) throw new AppError(403, 'FORBIDDEN', 'Somente o criador original pode editar links.');
+        if (TERMINAL_STATUSES.includes(cycle.status)) throw conflict('TASK_CYCLE_CLOSED', 'O ciclo atual já foi encerrado.');
+        if (!await taskLinksAvailable(tx)) throw new AppError(503, 'TASK_LINKS_UNAVAILABLE', 'Os links aguardam a atualização do banco.');
+        if (method === 'POST') {
+          if (await tx.taskLink.count({ where: { taskId } }) >= 50) throw conflict('TASK_LINK_LIMIT', 'A tarefa já tem 50 links.');
+          return addTaskLink(tx, request, taskId, input.url);
+        }
+        const current = await tx.taskLink.findFirst({ where: { id: linkId, taskId } });
+        if (!current) throw new AppError(404, 'TASK_LINK_NOT_FOUND', 'Link não encontrado.');
+        const removed = method === 'DELETE';
+        const link = removed
+          ? await tx.taskLink.delete({ where: { id: current.id } })
+          : await tx.taskLink.update({ where: { id: current.id }, data: { url: input.url } });
+        await audit(tx, request, {
+          entityType: 'TaskLink', entityId: current.id, action: removed ? 'TASK_LINK_DELETED' : 'TASK_LINK_UPDATED',
+          beforeJson: { taskId, url: current.url }, afterJson: removed ? undefined : { taskId, url: link.url }, reason: input.reason,
+        });
+        return presentLink(link);
+      },
+    });
+  },
+
+  async eligibleAssignees(actor, teamId) {
+    if (!(await canManageTeam(prisma, actor, teamId))) throw missing();
+    const team = await prisma.team.findFirst({ where: { id: teamId, isActive: true }, select: { id: true } });
+    if (!team) return [];
+    const users = await prisma.user.findMany({
+      where: {
+        isActive: true,
+        deletedAt: null,
+        OR: [
+          { memberships: { some: { teamId, leftAt: null } } },
+          { managedTeams: { some: { teamId, endedAt: null } } },
+          ...(['SECRETARY', 'ADMIN_MASTER'].includes(actor.roleCode) ? [{ id: actor.userId }] : []),
+        ],
+      },
+      select: { id: true, name: true, isActive: true, role: { select: { code: true, label: true } } },
+      orderBy: { name: 'asc' },
+    });
+    if (!users.length) return users;
+    const counts = await prisma.taskAssignment.groupBy({
+      by: ['userId'],
+      where: { ...activeWorkload, userId: { in: users.map(({ id }) => id) } },
+      _count: { _all: true },
+    });
+    const byUser = new Map(counts.map(({ userId, _count }) => [userId, _count._all]));
+    return users.map((user) => {
+      const activeCount = byUser.get(user.id) ?? 0;
+      return { ...user, activeCount, overloaded: activeCount >= overloadThreshold };
+    });
   },
 
   async calendar(actor, filters) {
@@ -327,6 +485,7 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
       const responsible=await tx.user.findFirst({where:{id:input.userId,isActive:true,deletedAt:null},include:{role:true,memberships:{where:{teamId:team.id,leftAt:null}},managedTeams:{where:{teamId:team.id,endedAt:null}}}});
       const selfGlobal=responsible?.id===request.auth.userId&&['SECRETARY','ADMIN_MASTER'].includes(responsible?.role.code);
       if(!responsible||(!responsible.memberships.length&&!responsible.managedTeams.length&&!selfGlobal))throw new AppError(422,'ASSIGNEE_NOT_ELIGIBLE','Responsável não elegível para a equipe.');
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${responsible.id} FOR UPDATE`;
       const taskId=randomUUID(), cycleId=randomUUID(), assignmentId=randomUUID(), now=new Date();
       await tx.task.create({
         data: {
@@ -337,13 +496,19 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
           sigadocProcessLink: input.sigadocProcessLink ? input.sigadocProcessLink.trim() : null,
         },
       });
+      const processBinding = input.process ? await bindProcess(tx, { taskId, teamId: team.id, process: input.process, now }) : null;
       const cycle = await tx.taskCycle.create({ data: { id: cycleId, taskId, cycleNumber: 1, title: input.title, description: input.description, priority: input.priority, status:'AWAITING_ACCEPTANCE', deadlinePolicy:'RUNNING_CLOCK', acceptanceDurationMinutes:input.acceptanceDurationMinutes, executionDurationMinutes:input.executionDurationMinutes, acceptanceDeadlineAt, openedAt: now } });
       await tx.task.update({ where: { id: taskId }, data: { currentCycleId: cycleId } });
       await tx.taskAssignment.create({data:{id:assignmentId,cycleId,userId:responsible.id,assignedById:request.auth.userId,assignedAt:now,acceptanceDeadlineAt}});
       await chatService.ensureConversationForTask(tx, taskId, cycleId, request.auth.userId, responsible.id);
-      await audit(tx, request, { entityType:'Task',entityId:taskId,action:'TASK_CREATED_AND_ASSIGNED',afterJson:{teamId:team.id,cycleId,assignmentId,userId:responsible.id,deadlinePolicy:'RUNNING_CLOCK',acceptanceDeadlineAt,acceptanceDurationMinutes:input.acceptanceDurationMinutes,executionDurationMinutes:input.executionDurationMinutes,adminTaskCreationException:request.auth.roleCode==='ADMIN_MASTER',sigadocProcessNumber: input.sigadocProcessNumber ? input.sigadocProcessNumber.trim() : null, sigadocProcessLink: input.sigadocProcessLink ? input.sigadocProcessLink.trim() : null},reason:input.reason });
+      await audit(tx, request, { entityType:'Task',entityId:taskId,action:'TASK_CREATED_AND_ASSIGNED',afterJson:{teamId:team.id,cycleId,assignmentId,userId:responsible.id,...(processBinding && { processBinding }),deadlinePolicy:'RUNNING_CLOCK',acceptanceDeadlineAt,acceptanceDurationMinutes:input.acceptanceDurationMinutes,executionDurationMinutes:input.executionDurationMinutes,adminTaskCreationException:request.auth.roleCode==='ADMIN_MASTER',sigadocProcessNumber: input.sigadocProcessNumber ? input.sigadocProcessNumber.trim() : null, sigadocProcessLink: input.sigadocProcessLink ? input.sigadocProcessLink.trim() : null},reason:input.reason });
       await outbox(tx, taskId, cycle, 'TASK_ASSIGNED',{userId:responsible.id,assignmentId});
+      await reportOverload(tx, taskId, cycle, team.id, responsible.id, assignmentId);
       await attachmentService.claimInitial(tx, request.auth.userId, cycleId, input.initialAttachmentIds, taskId);
+      if (input.links?.length) {
+        if (!await taskLinksAvailable(tx)) throw new AppError(503, 'TASK_LINKS_UNAVAILABLE', 'Os links aguardam a atualização do banco.');
+        for (const url of input.links) await addTaskLink(tx, request, taskId, url);
+      }
       return presentTask(await tx.task.findUnique({ where:{id:taskId},include:includeCurrent }));
     } });
     if (result.replayed && input.initialAttachmentIds?.length) {
@@ -398,6 +563,7 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
       const selfGlobal=user?.id===request.auth.userId&&['SECRETARY','ADMIN_MASTER'].includes(user?.role.code);
       if(!user||(!user.memberships.length&&!user.managedTeams.length&&!selfGlobal))throw new AppError(422,'ASSIGNEE_NOT_ELIGIBLE','O responsável não está ativo ou elegível para a equipe.');
       const now=new Date();
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
       const calendar = cycle.deadlinePolicy === 'LEGACY_CALENDAR'
         ? await tx.workCalendar.findFirst({ where: { teamId: task.teamId, activeVersionId: { not: null } }, select: { activeVersionId: true } })
         : null;
@@ -416,6 +582,7 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
         await chatService.ensureConversationForTask(tx, id, cycle.id, request.auth.userId, user.id);
       }
       await audit(tx,request,{entityType:'TaskAssignment',entityId:created.id,action:assignment?'TASK_REASSIGNED':'TASK_ASSIGNED',afterJson:{taskId:id,cycleId:cycle.id,userId:user.id,deadlinePolicy:cycle.deadlinePolicy,acceptanceDeadlineAt,acceptanceDurationMinutes:input.acceptanceDurationMinutes,executionDurationMinutes:input.executionDurationMinutes,previousAssignmentId: assignment?.id, previousEndedAt: assignment?.endedAt, previousEndReason: assignment?.endReason},reason:input.reason});await outbox(tx,id,cycle,assignment?'TASK_REASSIGNED':'TASK_ASSIGNED',{userId:user.id,assignmentId:created.id,previousAssignmentId: assignment?.id});
+      await reportOverload(tx, id, cycle, task.teamId, user.id, created.id);
       return presentTask(await tx.task.findUnique({where:{id},include:includeCurrent}));
     }});
   },
@@ -431,6 +598,7 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
       const acceptedWithinDeadline = deadlineService.validateAcceptanceWithinDeadline(now, assignment.acceptanceDeadlineAt);
       const executionDeadlineAt=cycle.deadlinePolicy==='RUNNING_CLOCK'?deadlineService.calculateExecutionDeadline(now, cycle.executionDurationMinutes):cycle.deadlineAt;
       await tx.taskAssignment.update({where:{id:assignment.id},data:{acceptedAt:now}});await tx.taskCycle.update({where:{id:cycle.id},data:{status:'IN_PROGRESS',executionDeadlineAt,version:{increment:1}}});
+      await startProcessOnAcceptance(tx, task.id, now);
       await audit(tx,request,{entityType:'TaskAssignment',entityId:assignment.id,action:'ASSIGNMENT_ACCEPTED',afterJson:{acceptedAt:now,waitingMilliseconds,acceptedWithinDeadline,executionDeadlineAt,executionDurationMinutes:cycle.executionDurationMinutes}});await outbox(tx,task.id,cycle,'ASSIGNMENT_ACCEPTED',{userId:request.auth.userId,assignmentId:assignment.id,waitingMilliseconds,acceptedWithinDeadline});return presentTask(await tx.task.findUnique({where:{id:task.id},include:includeCurrent}));
     }});
   },
@@ -454,9 +622,9 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
     }});
   },
 
-  async complete(request,id,input,key){return executeIdempotent(prisma,{actorId:request.auth.userId,key,payload:{id,...input},operation:async(tx)=>{const{cycle,assignment}=await lockCurrent(tx,id);requireExpectedVersion(cycle,input.expectedVersion);transitionTo(cycle.status,'complete');if(!assignment||assignment.userId!==request.auth.userId)throw conflict('ASSIGNMENT_NOT_CURRENT','Somente o responsável atual pode concluir a tarefa.');if(cycle.requests.some((item)=>item.type==='RETURN'))throw conflict('PENDING_REQUEST_EXISTS','Há devolução pendente para esta atribuição.');const now=new Date();await closePendingRequests(tx,cycle.id,'CLOSED_BY_COMPLETION',request.auth.userId,now);await tx.taskAssignment.update({where:{id:assignment.id},data:{endedAt:now,endReason:'COMPLETED'}});await tx.taskCycle.update({where:{id:cycle.id},data:{status:'COMPLETED',completionText:input.completionText,closedAt:now,version:{increment:1}}});if(chatLockService){await chatLockService.applyCycleClosedLock(tx,id,cycle.id,request.auth.userId);}await audit(tx,request,{entityType:'TaskCycle',entityId:cycle.id,action:'TASK_COMPLETED',afterJson:{completionText:input.completionText,closedAt:now}});await outbox(tx,id,cycle,'TASK_COMPLETED',{userId:request.auth.userId});return presentTask(await tx.task.findUnique({where:{id},include:includeCurrent}));}})},
+  async complete(request,id,input,key){return executeIdempotent(prisma,{actorId:request.auth.userId,key,payload:{id,...input},operation:async(tx)=>{const{cycle,assignment}=await lockCurrent(tx,id);requireExpectedVersion(cycle,input.expectedVersion);transitionTo(cycle.status,'complete');if(!assignment||assignment.userId!==request.auth.userId)throw conflict('ASSIGNMENT_NOT_CURRENT','Somente o responsável atual pode concluir a tarefa.');if(cycle.requests.some((item)=>item.type==='RETURN'))throw conflict('PENDING_REQUEST_EXISTS','Há devolução pendente para esta atribuição.');await requireSettledDiligences(tx,[id]);const now=new Date();await closePendingRequests(tx,cycle.id,'CLOSED_BY_COMPLETION',request.auth.userId,now);await tx.taskAssignment.update({where:{id:assignment.id},data:{endedAt:now,endReason:'COMPLETED'}});await tx.taskCycle.update({where:{id:cycle.id},data:{status:'COMPLETED',completionText:input.completionText,closedAt:now,version:{increment:1}}});if(chatLockService){await chatLockService.applyCycleClosedLock(tx,id,cycle.id,request.auth.userId);}await audit(tx,request,{entityType:'TaskCycle',entityId:cycle.id,action:'TASK_COMPLETED',afterJson:{completionText:input.completionText,closedAt:now}});await outbox(tx,id,cycle,'TASK_COMPLETED',{userId:request.auth.userId});return presentTask(await tx.task.findUnique({where:{id},include:includeCurrent}));}})},
 
-  async cancel(request,id,input,key){return executeIdempotent(prisma,{actorId:request.auth.userId,key,payload:{id,...input},operation:async(tx)=>{const{root,children}=await lockForCancellation(tx,id);await requireManagement(tx,request,root.task.teamId,input.reason);if (root.task.createdById !== request.auth.userId) { throw new AppError(403, 'FORBIDDEN', 'Somente o criador original pode cancelar a tarefa.'); }requireExpectedVersion(root.cycle,input.expectedVersion);transitionTo(root.cycle.status,'cancel');const now=new Date();for(const child of children){await closePendingRequests(tx,child.currentCycle.id,'CLOSED_BY_CANCELLATION',request.auth.userId,now);await tx.taskAssignment.updateMany({where:{cycleId:child.currentCycle.id,endedAt:null},data:{endedAt:now,endReason:'CANCELLED'}});await tx.taskCycle.update({where:{id:child.currentCycle.id},data:{status:'CANCELLED',closedAt:now,version:{increment:1}}});if(chatLockService){await chatLockService.applyCycleClosedLock(tx,child.id,child.currentCycle.id,request.auth.userId);}await audit(tx,request,{entityType:'TaskCycle',entityId:child.currentCycle.id,action:'SUBTASK_CANCELLED_WITH_PARENT',reason:input.reason});await tx.outboxEvent.create({data:{id:randomUUID(),eventType:'SUBTASK_CANCELLED_WITH_PARENT',payloadJson:{taskId:child.id,cycleId:child.currentCycle.id,parentTaskId:id},dedupeKey:`task:${child.id}:SUBTASK_CANCELLED_WITH_PARENT:${child.currentCycle.version+1}`}});}await closePendingRequests(tx,root.cycle.id,'CLOSED_BY_CANCELLATION',request.auth.userId,now);if(root.assignment)await tx.taskAssignment.update({where:{id:root.assignment.id},data:{endedAt:now,endReason:'CANCELLED'}});await tx.taskCycle.update({where:{id:root.cycle.id},data:{status:'CANCELLED',closedAt:now,version:{increment:1}}});if(chatLockService){await chatLockService.applyCycleClosedLock(tx,id,root.cycle.id,request.auth.userId);}await audit(tx,request,{entityType:'TaskCycle',entityId:root.cycle.id,action:'TASK_CANCELLED',afterJson:{closedAt:now,cancelledSubtasks:children.length},reason:input.reason});await outbox(tx,id,root.cycle,'TASK_CANCELLED');return presentTask(await tx.task.findUnique({where:{id},include:includeCurrent}));}})},
+  async cancel(request,id,input,key){return executeIdempotent(prisma,{actorId:request.auth.userId,key,payload:{id,...input},operation:async(tx)=>{const{root,children}=await lockForCancellation(tx,id);await requireManagement(tx,request,root.task.teamId,input.reason);if (root.task.createdById !== request.auth.userId) { throw new AppError(403, 'FORBIDDEN', 'Somente o criador original pode cancelar a tarefa.'); }requireExpectedVersion(root.cycle,input.expectedVersion);transitionTo(root.cycle.status,'cancel');await requireSettledDiligences(tx,[id,...children.map((child)=>child.id)]);const now=new Date();for(const child of children){await closePendingRequests(tx,child.currentCycle.id,'CLOSED_BY_CANCELLATION',request.auth.userId,now);await tx.taskAssignment.updateMany({where:{cycleId:child.currentCycle.id,endedAt:null},data:{endedAt:now,endReason:'CANCELLED'}});await tx.taskCycle.update({where:{id:child.currentCycle.id},data:{status:'CANCELLED',closedAt:now,version:{increment:1}}});if(chatLockService){await chatLockService.applyCycleClosedLock(tx,child.id,child.currentCycle.id,request.auth.userId);}await audit(tx,request,{entityType:'TaskCycle',entityId:child.currentCycle.id,action:'SUBTASK_CANCELLED_WITH_PARENT',reason:input.reason});await tx.outboxEvent.create({data:{id:randomUUID(),eventType:'SUBTASK_CANCELLED_WITH_PARENT',payloadJson:{taskId:child.id,cycleId:child.currentCycle.id,parentTaskId:id},dedupeKey:`task:${child.id}:SUBTASK_CANCELLED_WITH_PARENT:${child.currentCycle.version+1}`}});}await closePendingRequests(tx,root.cycle.id,'CLOSED_BY_CANCELLATION',request.auth.userId,now);if(root.assignment)await tx.taskAssignment.update({where:{id:root.assignment.id},data:{endedAt:now,endReason:'CANCELLED'}});await tx.taskCycle.update({where:{id:root.cycle.id},data:{status:'CANCELLED',closedAt:now,version:{increment:1}}});if(chatLockService){await chatLockService.applyCycleClosedLock(tx,id,root.cycle.id,request.auth.userId);}await audit(tx,request,{entityType:'TaskCycle',entityId:root.cycle.id,action:'TASK_CANCELLED',afterJson:{closedAt:now,cancelledSubtasks:children.length},reason:input.reason});await outbox(tx,id,root.cycle,'TASK_CANCELLED');return presentTask(await tx.task.findUnique({where:{id},include:includeCurrent}));}})},
 
   async reopen(request,id,input,key){return restartCycle(prisma,request,id,input,key,'reopen',chatLockService)},
 

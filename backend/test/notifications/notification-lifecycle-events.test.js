@@ -94,6 +94,26 @@ const makePrismaMock = () => {
 };
 
 describe('Validação dos eventos de ciclo de vida e notificações', () => {
+  it('avisa apenas os gestores autorizados sobre a carga e deduplica reprocessamentos', async () => {
+    const prisma = makePrismaMock();
+    prisma.teamManager = { findMany: async ({ where }) => {
+      assert.equal(where.teamId, 'team-01');
+      assert.equal(where.endedAt, null);
+      assert.deepEqual(where.user, { isActive: true, deletedAt: null, role: { code: 'MANAGER' } });
+      return [{ userId: 'manager-01' }, { userId: 'manager-01' }, { userId: 'manager-02' }];
+    } };
+    const service = createOutboxService({ emailSender: { send: async () => assert.fail('Alerta é somente interno') } });
+    const event = {
+      id: 'evento-carga', eventType: 'TASK_ASSIGNEE_OVERLOADED',
+      payloadJson: { teamId: 'team-01', taskId: 'task-01', userId: 'tecnico' },
+    };
+    await service.processEvent(prisma, event);
+    await service.processEvent(prisma, event);
+    const notifications = await prisma.notification.findMany();
+    assert.deepEqual(notifications.map(({ userId }) => userId).sort(), ['manager-01', 'manager-02']);
+    assert.ok(notifications.every(({ entityId }) => entityId === 'task-01'));
+  });
+
   const dummyEmailSender = {
     testMode: true,
     send: async () => ({ status: 'SENT', sentAt: new Date() }),

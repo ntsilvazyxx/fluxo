@@ -2,6 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { HML_DB_PORT, HML_TEST_DATABASE, validateHmlTarget } from '../src/config/hml.js';
+import { validateHmlSchema } from '../src/infrastructure/database/hml-schema-versioned.js';
+
 export const PRESERVED_INTEGRATION_DATABASE = 'seaf_gestao_integration';
 export const WRITABLE_INTEGRATION_DATABASE = 'seaf_gestao_integration_2';
 export const INTEGRATION_DATABASES = Object.freeze([PRESERVED_INTEGRATION_DATABASE, WRITABLE_INTEGRATION_DATABASE]);
@@ -86,20 +89,26 @@ export async function verifyNoUnexpectedDatabaseAccess(databaseUrl, probeDatabas
 
 export function selectedIntegrationDatabase(environment) {
   const name = environment.INTEGRATION_DATABASE_NAME;
+  if (name === HML_TEST_DATABASE) {
+    validateHmlTarget(environment.TEST_DATABASE_URL, 'test', environment);
+    return name;
+  }
   if (!INTEGRATION_DATABASES.includes(name)) fail('INTEGRATION_DATABASE_NAME deve selecionar explicitamente um dos dois nomes autorizados.');
   return name;
 }
 function target(value, selectedName) {
   let url;
   try { url = new URL(value); } catch { fail('URL explícita inválida.'); }
-  if (url.protocol !== 'mysql:' || url.hostname !== '127.0.0.1' || url.port !== '3306' || url.pathname !== `/${selectedName}` || url.search || url.hash || !url.username) {
-    fail(`destino exclusivo ${selectedName} em 127.0.0.1:3306, sem parâmetros adicionais.`);
+  const port = selectedName === HML_TEST_DATABASE ? HML_DB_PORT : 3306;
+  if (url.protocol !== 'mysql:' || url.hostname !== '127.0.0.1' || url.port !== String(port) || url.pathname !== `/${selectedName}` || url.search || url.hash || !url.username) {
+    fail(`destino exclusivo ${selectedName} em 127.0.0.1:${port}, sem parâmetros adicionais.`);
   }
   return url;
 }
 export function validateIntegrationEnvironment(environment) {
   if (environment.RUN_DATABASE_INTEGRATION !== '1') fail('exige RUN_DATABASE_INTEGRATION=1 explícito.');
   const selectedName = selectedIntegrationDatabase(environment);
+  if (selectedName === HML_TEST_DATABASE) validateHmlTarget(environment.DATABASE_URL, 'test', environment);
   const database = target(environment.DATABASE_URL, selectedName);
   const test = target(environment.TEST_DATABASE_URL, selectedName);
   if (database.href !== test.href) fail('DATABASE_URL e TEST_DATABASE_URL devem ser idênticas.');
@@ -156,11 +165,26 @@ export async function openGuardedIntegration({ environment = process.env, connec
   const url = validateIntegrationEnvironment(environment); // Never connect before this check.
   if (!connect) {
     const { createPrismaClient } = await import('../src/infrastructure/database/prisma.js');
-    connect = (value) => createPrismaClient(value);
+    connect = (value) => createPrismaClient(value, { hmlTest: environment.INTEGRATION_DATABASE_NAME === HML_TEST_DATABASE });
   }
   const client = await connect(url);
   try {
-    await validateIntegrationConnection(client, migrations, selectedIntegrationDatabase(environment));
+    const database = selectedIntegrationDatabase(environment);
+    if (database === HML_TEST_DATABASE) {
+      await validateHmlSchema(client, 'test');
+      for (const protectedName of ['seaf_gestao_dev', 'seaf_gestao_functional', 'seaf_gestao_test', 'seaf_chat_homologation', 'seaf_gestao_hml']) {
+        const protectedUrl = new URL(url);
+        protectedUrl.pathname = '/' + protectedName;
+        try { await probeDatabase(protectedUrl.href, protectedName); }
+        catch (error) {
+          if (mariaDbErrorNumber(error) === 1044) continue;
+          fail('não foi possível confirmar a recusa de acesso ao schema ' + protectedName + '.');
+        }
+        fail('a conta de HML tem acesso ao schema ' + protectedName + '.');
+      }
+    } else {
+      await validateIntegrationConnection(client, migrations, database);
+    }
     await verifyNoUnexpectedDatabaseAccess(url, probeDatabase);
     return client;
   }

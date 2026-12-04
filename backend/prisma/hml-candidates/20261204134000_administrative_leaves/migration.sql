@@ -1,0 +1,23 @@
+CREATE TABLE `task_administrative_leaves` (
+  `id` CHAR(36) NOT NULL,
+  `taskId` CHAR(36) NOT NULL,
+  `cycleId` CHAR(36) NOT NULL,
+  `assignmentId` CHAR(36) NOT NULL,
+  `authorityId` CHAR(36) NOT NULL,
+  `returnAuthorityId` CHAR(36) NULL,
+  `type` VARCHAR(24) NOT NULL,
+  `reference` VARCHAR(255) NOT NULL,
+  `reason` TEXT NOT NULL,
+  `returnReason` TEXT NULL,
+  `startAt` DATETIME(3) NOT NULL,
+  `plannedReturnAt` DATETIME(3) NOT NULL,
+  `returnedAt` DATETIME(3) NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  INDEX `task_administrative_leaves_taskId_startAt_idx` (`taskId`, `startAt`),
+  CONSTRAINT `task_administrative_leaves_taskId_fkey` FOREIGN KEY (`taskId`) REFERENCES `tasks` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `task_administrative_leaves_cycleId_fkey` FOREIGN KEY (`cycleId`) REFERENCES `task_cycles` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `task_administrative_leaves_assignmentId_fkey` FOREIGN KEY (`assignmentId`) REFERENCES `task_assignments` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `task_administrative_leaves_authorityId_fkey` FOREIGN KEY (`authorityId`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `task_administrative_leaves_returnAuthorityId_fkey` FOREIGN KEY (`returnAuthorityId`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

@@ -33,7 +33,7 @@ describe('SIGADOC - Integração no Frontend', () => {
           }),
         };
       }
-      if (url === '/users') {
+      if (url.startsWith('/tasks/eligible-assignees?')) {
         return {
           ok: true,
           json: async () => ({
@@ -91,7 +91,7 @@ describe('SIGADOC - Integração no Frontend', () => {
             }),
           };
         }
-        if (url === '/users') {
+        if (url.startsWith('/tasks/eligible-assignees?')) {
           return {
             ok: true,
             json: async () => ({
@@ -122,6 +122,7 @@ describe('SIGADOC - Integração no Frontend', () => {
         target: { value: 'Parecer técnico para o processo' },
       });
       fireEvent.change(screen.getByLabelText('Equipe'), { target: { value: 'team-1' } });
+      await waitFor(() => expect(screen.getByLabelText('Responsável').querySelector('option[value="user-1"]')).toBeInTheDocument());
       fireEvent.change(screen.getByLabelText('Responsável'), { target: { value: 'user-1' } });
 
       // Marca o SIGADOC
@@ -147,6 +148,7 @@ describe('SIGADOC - Integração no Frontend', () => {
       fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Tarefa Teste' } });
       fireEvent.change(screen.getByLabelText('Descrição'), { target: { value: 'Descrição teste' } });
       fireEvent.change(screen.getByLabelText('Equipe'), { target: { value: 'team-1' } });
+      await waitFor(() => expect(screen.getByLabelText('Responsável').querySelector('option[value="user-1"]')).toBeInTheDocument());
       fireEvent.change(screen.getByLabelText('Responsável'), { target: { value: 'user-1' } });
 
       fireEvent.click(screen.getByRole('checkbox', { name: /Vincular processo do SIGADOC/i }));

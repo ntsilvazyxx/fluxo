@@ -372,3 +372,23 @@ it('adaptador só aceita inspeção completa e bloqueia saída sem prova, ameaç
   await assert.rejects(scan({ spawnError: true }), { code: 'TASK_FILE_SCAN_UNAVAILABLE' });
   await assert.rejects(scan({ stall: true }), { code: 'TASK_FILE_SCAN_TIMEOUT' });
 });
+
+it('anexos legados: scanner habilitado falha fechado quando indisponível (503)', async (t) => {
+  const scanner = createTaskFileScanner({
+    command: 'synthetic',
+    databasePath: '',
+    spawnProcess() {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      queueMicrotask(() => child.emit('error', new Error('ENOENT')));
+      return child;
+    },
+  });
+  const db = await fixture(t, { hooks: { scan: (...args) => scanner.scan(...args) } });
+  const response = await db.stage();
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error.code, 'ATTACHMENT_SCANNER_UNAVAILABLE');
+  assert.equal(db.state.stagedUpload.length, 0);
+  assert.deepEqual(await db.disk(), []);
+});

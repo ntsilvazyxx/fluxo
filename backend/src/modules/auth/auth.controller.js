@@ -1,7 +1,7 @@
 import { featureFlags } from '../../config/features.js';
 import {
   clearRefreshCookieOptions,
-  REFRESH_COOKIE_NAME,
+  refreshCookieName,
   refreshCookieOptions,
 } from '../../shared/security/cookies.js';
 import { presentUser } from '../users/user.presenter.js';
@@ -9,7 +9,7 @@ import { presentUser } from '../users/user.presenter.js';
 const sendSession = (response, session, config) => {
   response.set('Cache-Control', 'no-store');
   response.cookie(
-    REFRESH_COOKIE_NAME,
+    refreshCookieName(config),
     session.refreshToken,
     refreshCookieOptions(config, session.timing.absoluteExpiresAt),
   );
@@ -32,14 +32,14 @@ export const createAuthController = ({ service, config }) => ({
   refresh: async (request, response) => {
     sendSession(
       response,
-      await service.refresh(request.cookies[REFRESH_COOKIE_NAME], request.get('x-seaf-session')),
+      await service.refresh(request.cookies[refreshCookieName(config)], request.get('x-seaf-session')),
       config,
     );
   },
 
   logout: async (request, response) => {
-    const cleared = await service.logout(request.cookies[REFRESH_COOKIE_NAME], request.get('x-seaf-session'));
-    if (cleared !== false) response.clearCookie(REFRESH_COOKIE_NAME, clearRefreshCookieOptions(config));
+    const cleared = await service.logout(request.cookies[refreshCookieName(config)], request.get('x-seaf-session'));
+    if (cleared !== false) response.clearCookie(refreshCookieName(config), clearRefreshCookieOptions(config));
     response.status(204).send();
   },
 

@@ -79,6 +79,18 @@ export function NotificationsPage() {
 
   const typeLabel = (type) => {
     const labels = {
+      DILIGENCE_SEND: 'Diligência enviada',
+      DILIGENCE_RECEIVE: 'Recebimento confirmado',
+      DILIGENCE_RESPOND: 'Resposta registrada',
+      DILIGENCE_CLOSE_MET: 'Diligência encerrada com atendimento',
+      DILIGENCE_CLOSE_UNMET: 'Diligência encerrada sem atendimento',
+      DILIGENCE_CANCEL: 'Diligência cancelada',
+      DELIBERATION_REQUESTED: 'Deliberação solicitada',
+      DELIBERATION_APPROVED: 'Deliberação deferida',
+      DELIBERATION_DENIED: 'Deliberação indeferida',
+      DELIBERATION_NEEDS_COMPLEMENT: 'Complementação solicitada',
+      DELIBERATION_RESUBMITTED: 'Deliberação reencaminhada',
+      TASK_ASSIGNEE_OVERLOADED: 'Responsável com carga elevada',
       TASK_ASSIGNED: 'Nova atribuição',
       TASK_REASSIGNED: 'Reatribuição',
       ASSIGNMENT_ACCEPTED: 'Aceite',

@@ -11,6 +11,9 @@ const TaskHistoryPage = lazy(() => import('./pages/TaskHistoryPage.tsx').then((m
 const TeamsPage = lazy(() => import('./pages/TeamsPage.tsx').then((module) => ({ default: module.TeamsPage })));
 const UsersPage = lazy(() => import('./pages/UsersPage.tsx').then((module) => ({ default: module.UsersPage })));
 
+const DiligencesPage = lazy(() => import('./pages/DiligencesPage.tsx').then((module) => ({ default: module.DiligencesPage })));
+const PendingDeliberationsPage = lazy(() => import('./pages/PendingDeliberationsPage.tsx').then((module) => ({ default: module.PendingDeliberationsPage })));
+const ProcessCatalogPage = lazy(() => import('./pages/ProcessCatalogPage.tsx').then((module) => ({ default: module.ProcessCatalogPage })));
 const DashboardPage = lazy(() => import('./pages/DashboardPage.tsx').then((module) => ({ default: module.DashboardPage })));
 const ReportsPage = lazy(() => import('./pages/ReportsPage.tsx').then((module) => ({ default: module.ReportsPage })));
 const PasswordRecoveryPage = lazy(() => import('./pages/PasswordRecoveryPage.tsx').then((module) => ({ default: module.PasswordRecoveryPage })));
@@ -61,6 +64,9 @@ function AppRoutes() {
       <Route path="tarefas/nova" element={<TaskCreation><TaskFormPage /></TaskCreation>} />
       <Route path="tarefas/:id" element={<LegacyTask />} />
       <Route path="usuarios" element={<Roles allowed={['ADMIN_MASTER', 'SECRETARY']}><UsersPage /></Roles>} />
+      <Route path="diligencias" element={<DiligencesPage />} />
+      <Route path="deliberacoes" element={<Roles allowed={['SECRETARY', 'MANAGER']}><PendingDeliberationsPage /></Roles>} />
+      <Route path="processos-e-prazos" element={<Roles allowed={analysts}><ProcessCatalogPage /></Roles>} />
       <Route path="equipes" element={<TeamsPage />} />
       <Route path="notificacoes" element={<NotificationsPage />} />
     </Route>
@@ -69,5 +75,12 @@ function AppRoutes() {
 }
 
 export function App() {
-  return <AuthProvider><Suspense fallback={<p role="status">Carregando página…</p>}><AppRoutes /></Suspense></AuthProvider>;
+  return <AuthProvider>
+    {import.meta.env.VITE_FLUXO_ENV === 'HML' && (
+      <aside aria-label="Ambiente do sistema" className="sticky top-0 z-[100] bg-amber-300 px-4 py-2 text-center text-xs font-bold leading-snug tracking-wide text-amber-950 sm:text-sm">
+        AMBIENTE DE HOMOLOGAÇÃO — DADOS DE TESTE
+      </aside>
+    )}
+    <Suspense fallback={<p role="status">Carregando página…</p>}><AppRoutes /></Suspense>
+  </AuthProvider>;
 }

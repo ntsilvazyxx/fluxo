@@ -1,0 +1,105 @@
+{
+  "version": "BLOCO02-20261204",
+  "baseline": {
+    "manifestSha256": "2341aa0d5e8b5333b0ee0c30e65a9d5331fef5f0446e2932c3a4ca7a7f8af9e4",
+    "migrations": 15,
+    "structureSha256": "5d592aab12d0e853d5d541970fdc29696ffc659c1b499ccaf05436a299b74f42"
+  },
+  "incremental": [
+    {
+      "name": "20261204130000_task_deliberations",
+      "sha256": "deb98ba65151dd224f2d734284076862562c275556440e742199dccd172e9b82",
+      "instructions": 3,
+      "referenceTables": [
+        "task_attachments",
+        "task_cycles",
+        "task_deliberation_events",
+        "task_deliberations",
+        "users"
+      ],
+      "createTables": [
+        "task_deliberations",
+        "task_deliberation_events",
+        "task_deliberation_attachments"
+      ]
+    },
+    {
+      "name": "20261204131000_administrative_catalog",
+      "sha256": "0bb7e5ad351356e81ecaeef100c5424cf39534b65b7ca5c10b8a04e5a391fabe",
+      "instructions": 5,
+      "referenceTables": [
+        "administrative_actions",
+        "administrative_rule_versions",
+        "process_categories",
+        "process_types",
+        "users"
+      ],
+      "createTables": [
+        "process_categories",
+        "process_types",
+        "administrative_actions",
+        "administrative_rule_versions",
+        "administrative_diligence_steps"
+      ]
+    },
+    {
+      "name": "20261204132000_task_process_binding",
+      "sha256": "d271010c25890fad40792cb22fae154ece5bb3bb5d1c61bd8a9cfaacda38bea1",
+      "instructions": 1,
+      "referenceTables": [
+        "administrative_rule_versions",
+        "calendar_versions",
+        "tasks"
+      ],
+      "createTables": [
+        "task_process_bindings"
+      ]
+    },
+    {
+      "name": "20261204133000_task_diligences",
+      "sha256": "0bea3efa8b3cb3b344782c1e71e38e04151cb02ad8d3712cc9c5181f87d86cc0",
+      "instructions": 3,
+      "referenceTables": [
+        "administrative_rule_versions",
+        "task_attachments",
+        "task_cycles",
+        "task_diligence_events",
+        "task_diligences",
+        "tasks",
+        "users"
+      ],
+      "createTables": [
+        "task_diligences",
+        "task_diligence_events",
+        "task_diligence_attachments"
+      ]
+    },
+    {
+      "name": "20261204134000_administrative_leaves",
+      "sha256": "07248b9c3532b9d729f98a236c42beb76f0d363304a5dca4af1c6a624cbd3d53",
+      "instructions": 1,
+      "referenceTables": [
+        "task_assignments",
+        "task_cycles",
+        "tasks",
+        "users"
+      ],
+      "createTables": [
+        "task_administrative_leaves"
+      ]
+    },
+    {
+      "name": "20261204135000_task_administrative_manifestations",
+      "sha256": "f708552105138778daae3110ca5f92e43c64acf430cbeb167312c29057ffe9f8",
+      "instructions": 1,
+      "referenceTables": [
+        "task_cycles",
+        "tasks",
+        "users"
+      ],
+      "createTables": [
+        "task_administrative_manifestations"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "20261111170000_init_persistence",
+    "sha256": "a5a4c2f4f6244de5fa12c2a6cba289c820ff202190a08cd964e32ef0279c18db"
+  },
+  {
+    "name": "20261111171000_add_integrity_constraints",
+    "sha256": "4a126d353386b6b566164276c538727345bb9793dc2de425179811f64d97466d"
+  },
+  {
+    "name": "20261112110000_calendar_history_guards",
+    "sha256": "c7c3e1e34938419397a0a26168e008194155914ba841154d757c614728c9b151"
+  },
+  {
+    "name": "20261112233000_auth_mfa_sessions",
+    "sha256": "00c45f1fdbbcb8edd944e136948cf111e66008ef88e8620fc37ac733db27426c"
+  },
+  {
+    "name": "20261113001000_retire_mfa_preserve_history",
+    "sha256": "4a5e47d5c76b3a05855d3946ffa402eec24280d2ceaf6655985de15a74832d72"
+  },
+  {
+    "name": "20261113120000_running_clock_attachments",
+    "sha256": "83cac05665079bdddc1d6dbd7ffd97267a91d44771849ca8faf2ef1de18fb4de"
+  },
+  {
+    "name": "20261117120000_add_user_task_preferences",
+    "sha256": "45233c140c287a9fc16ac2ba07b0c349f7e23277958b6ef79691ebafe6a7ab28"
+  },
+  {
+    "name": "20261117200000_add_task_comments",
+    "sha256": "46866f39049373971eb88137d2156cb85cba4d97b2b30590df9b624411c67aa2"
+  },
+  {
+    "name": "20261118140000_add_sigadoc_process_to_tasks",
+    "sha256": "6b2bf1d66afae07f9a6ab65a3f6848788c63922eab19a5ffae9e4c4920b51f2d"
+  },
+  {
+    "name": "20261122020000_add_task_chat_module",
+    "sha256": "1291fcfcf5f90118978389cb0c911f5da0f42135c2466f4bc2c1d3c746f23472"
+  },
+  {
+    "name": "20261123010000_add_chat_attachment_staging",
+    "sha256": "e8e5b4524d85b7f752ac5338d71eccf3fdca54b25fa8cedee659d6f807e3c7f4"
+  },
+  {
+    "name": "20261127120000_bind_password_recovery_to_verified_email",
+    "sha256": "3cb2105c78bd1a197c78bdc62ec98bc2b88a8299eb364be0973c6d4df08bdb74"
+  },
+  {
+    "name": "20261127130000_secure_task_files",
+    "sha256": "bf848899f83e446afc023a42a46d62d1fe14d986a4ba3954a8eab88d5bc8d55f"
+  },
+  {
+    "name": "20261127140000_session_inactivity",
+    "sha256": "c0116e82b2fcc5a2612167ad9f41f4948f1cdf2da2464f251ca1d9774675bc83"
+  }
+]

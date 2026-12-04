@@ -70,6 +70,7 @@ export const createAttachmentService = ({ prisma, taskFiles }) => {
       const approved = await taskFiles.approvedKeys(attachments);
       return attachments.map(({ storageKey, sizeBytes, ...item }) => ({
         ...item, sizeBytes: Number(sizeBytes), cycleNumber: item.cycle.cycleNumber,
+        canRemove: item.uploadedBy.id === actor.userId || globalRole(actor),
         verificationStatus: approved.has(storageKey) ? 'VERIFIED' : 'PENDING',
       }));
     },
@@ -83,6 +84,16 @@ export const createAttachmentService = ({ prisma, taskFiles }) => {
         const attachment = await findVisible(tx, request.auth, id);
         if (attachment.uploadedById !== request.auth.userId && !globalRole(request.auth)) {
           throw new AppError(403, 'ATTACHMENT_DELETE_FORBIDDEN', 'Sem permissão para remover este anexo.');
+        }
+        if (tx.taskDeliberationAttachment && tx.taskDiligenceAttachment) {
+          const extensions = await tx.$queryRaw`SELECT TABLE_NAME AS name FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('task_deliberation_attachments','task_diligence_attachments')`;
+          const names = new Set(extensions.map(({ name }) => name));
+          const lookup = { where: { attachmentId: id }, select: { attachmentId: true } };
+          if ((names.has('task_deliberation_attachments') && await tx.taskDeliberationAttachment.findUnique(lookup)) ||
+            (names.has('task_diligence_attachments') && await tx.taskDiligenceAttachment.findUnique(lookup))) {
+            throw conflict('ATTACHMENT_OFFICIAL_RECORD', 'O anexo faz parte de um registro de deliberação ou diligência.');
+          }
         }
         const deletedAt = new Date();
         const result = await tx.taskAttachment.updateMany({ where: { id, deletedAt: null }, data: { deletedAt } });

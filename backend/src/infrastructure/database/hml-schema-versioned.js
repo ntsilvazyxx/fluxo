@@ -1,0 +1,42 @@
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { HML_DATABASE, HML_TEST_DATABASE, hmlError, verifyHmlIdentity } from '../../config/hml.js';
+import { hmlStructureDigest, validateHmlSchema as validateBaseline } from './hml-schema.js';
+import { appliedPrefix, isHash, loadIncrementalPlan, version as manifestVersion } from '../../../../scripts/hml-incremental-plan.mjs';
+
+const artifacts = new URL('../../../../.artifacts/', import.meta.url);
+
+export function readApprovedHmlStructure(database) {
+  if (![HML_DATABASE, HML_TEST_DATABASE].includes(database)) throw hmlError('banco fora do catálogo estrutural.');
+  const file = fileURLToPath(new URL(`hml-structure-${database}.json`, artifacts));
+  let stat;
+  try { stat = lstatSync(file); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  if (!stat.isFile() || realpathSync(file).toLowerCase() !== file.toLowerCase()) throw hmlError('caminho da referência estrutural inválido.');
+  const record = JSON.parse(readFileSync(file, 'utf8'));
+  const plan = loadIncrementalPlan();
+  if (record.database !== database || record.version !== manifestVersion || record.manifestSha256 !== plan.manifestSha256 ||
+    !Number.isInteger(record.migrations) || record.migrations <= plan.baseline.migrations || record.migrations > plan.files.length ||
+    !isHash(record.structureSha256) || typeof record.approvalReference !== 'string' || !record.approvalReference.trim()) {
+    throw hmlError('referência estrutural versionada fora do escopo aprovado.');
+  }
+  return record;
+}
+
+export async function validateHmlSchema(client, purpose) {
+  const database = purpose === 'test' ? HML_TEST_DATABASE : HML_DATABASE;
+  const reference = readApprovedHmlStructure(database);
+  if (!reference) return validateBaseline(client, purpose);
+  const { version } = await verifyHmlIdentity(client, purpose);
+  const plan = loadIncrementalPlan();
+  const rows = await client.$queryRaw`
+    SELECT migration_name, checksum, finished_at, rolled_back_at, applied_steps_count
+    FROM _prisma_migrations ORDER BY started_at, migration_name`;
+  if (appliedPrefix(rows, plan) !== reference.migrations) throw hmlError('histórico não corresponde à versão estrutural aprovada.');
+  const [schema] = await client.$queryRaw`
+    SELECT DEFAULT_CHARACTER_SET_NAME AS charset, DEFAULT_COLLATION_NAME AS collation
+    FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = DATABASE()`;
+  if (schema?.charset !== 'utf8mb4' || schema?.collation !== 'utf8mb4_unicode_ci' ||
+    await hmlStructureDigest(client) !== reference.structureSha256) throw hmlError('estrutura divergente da referência aprovada.');
+  return { version, migrations: rows.length };
+}

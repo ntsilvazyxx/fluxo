@@ -7,7 +7,8 @@ import { defineConfig } from 'vitest/config';
 const envDir = fileURLToPath(new URL('..', import.meta.url));
 
 export default defineConfig(({ mode }) => {
-  const { SEAF_LOCAL_API_PORT: localApiPort } = loadEnv(mode, envDir, 'SEAF_LOCAL_API_PORT');
+  const { SEAF_LOCAL_API_PORT: localApiPort, VITE_FLUXO_ENV: deployment } = loadEnv(mode, envDir, ['SEAF_LOCAL_API_PORT', 'VITE_FLUXO_ENV']);
+  const hml = deployment === 'HML';
 
   return {
     envDir,
@@ -19,7 +20,8 @@ export default defineConfig(({ mode }) => {
       include: ['react', 'react-dom', '@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
     },
     server: {
-      port: 5173,
+      port: hml ? 5174 : 5173,
+      ...(hml && { host: '127.0.0.1', strictPort: true }),
       ...(localApiPort && {
         proxy: {
           '/api/v1': { target: `http://127.0.0.1:${localApiPort}` },

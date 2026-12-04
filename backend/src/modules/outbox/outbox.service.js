@@ -3,7 +3,27 @@ import { env } from '../../config/env.js';
 import { unseal } from '../../shared/security/auth-secrets.js';
 import { matchesRecoveryChannel } from '../auth/recovery-channel.js';
 
+const DELIBERATION_EVENTS = {
+  DELIBERATION_REQUESTED: 'Deliberação solicitada',
+  DELIBERATION_APPROVED: 'Deliberação deferida',
+  DELIBERATION_DENIED: 'Deliberação indeferida',
+  DELIBERATION_NEEDS_COMPLEMENT: 'Complementação solicitada',
+  DELIBERATION_RESUBMITTED: 'Deliberação reencaminhada',
+};
+
+const DILIGENCE_EVENTS = {
+  DILIGENCE_SEND: 'Diligência enviada',
+  DILIGENCE_RECEIVE: 'Recebimento confirmado',
+  DILIGENCE_RESPOND: 'Resposta registrada',
+  DILIGENCE_CLOSE_MET: 'Diligência encerrada com atendimento',
+  DILIGENCE_CLOSE_UNMET: 'Diligência encerrada sem atendimento',
+  DILIGENCE_CANCEL: 'Diligência cancelada',
+};
+const INTERNAL_EVENTS = { ...DELIBERATION_EVENTS, ...DILIGENCE_EVENTS };
+
 const NOTIFICATION_EVENTS = new Set([
+  ...Object.keys(INTERNAL_EVENTS),
+  'TASK_ASSIGNEE_OVERLOADED',
   'TASK_ASSIGNED',
   'TASK_REASSIGNED',
   'ASSIGNMENT_ACCEPTED',
@@ -28,12 +48,60 @@ const NOTIFICATION_EVENTS = new Set([
 
 export const createOutboxService = ({ emailSender, config = env }) => {
   const recipientsForEvent = async (tx, eventType, payload) => {
+    if (Object.hasOwn(DELIBERATION_EVENTS, eventType)) {
+      const deliberation = await tx.taskDeliberation.findUnique({
+        where: { id: payload.deliberationId },
+        select: { authorityId: true, requestedById: true, cycle: { select: {
+          task: { select: { currentCycleId: true, deletedAt: true, teamId: true } },
+          assignments: { where: { endedAt: null }, select: { userId: true } },
+          taskId: true, id: true,
+        } } },
+      });
+      if (!deliberation || deliberation.cycle.taskId !== payload.taskId || deliberation.cycle.task.deletedAt) return [];
+      const toAuthority = ['DELIBERATION_REQUESTED', 'DELIBERATION_RESUBMITTED'].includes(eventType);
+      const userId = toAuthority ? deliberation.authorityId : deliberation.requestedById;
+      if (!toAuthority && (deliberation.cycle.id !== deliberation.cycle.task.currentCycleId ||
+        !deliberation.cycle.assignments.some((item) => item.userId === userId))) return [];
+      const recipient = await tx.user.findFirst({ where: {
+        id: userId, isActive: true, deletedAt: null,
+        ...(toAuthority && { OR: [
+          { role: { code: 'SECRETARY' } },
+          { role: { code: 'MANAGER' }, managedTeams: { some: { teamId: deliberation.cycle.task.teamId, endedAt: null } } },
+        ] }),
+      }, select: { id: true } });
+      return recipient ? [recipient.id] : [];
+    }
+    if (Object.hasOwn(DILIGENCE_EVENTS, eventType)) {
+      const diligence = await tx.taskDiligence.findUnique({
+        where: { id: payload.diligenceId },
+        select: { taskId: true, cycleId: true, task: { select: {
+          deletedAt: true, currentCycleId: true, teamId: true,
+          currentCycle: { select: { assignments: { where: { endedAt: null }, select: { userId: true } } } },
+        } } },
+      });
+      if (!diligence || diligence.taskId !== payload.taskId || diligence.task.deletedAt) return [];
+      const managers = await tx.teamManager.findMany({
+        where: { teamId: diligence.task.teamId, endedAt: null, user: { isActive: true, deletedAt: null, role: { code: 'MANAGER' } } },
+        select: { userId: true },
+      });
+      const current = diligence.cycleId === diligence.task.currentCycleId
+        ? diligence.task.currentCycle?.assignments ?? [] : [];
+      return [...new Set([...managers, ...current].map(({ userId }) => userId))];
+    }
     const recipients = new Set();
 
     const addUser = (userId) => { if (userId) recipients.add(userId); };
-    addUser(payload.userId);
+    if (eventType !== 'TASK_ASSIGNEE_OVERLOADED') addUser(payload.userId);
 
     switch (eventType) {
+      case 'TASK_ASSIGNEE_OVERLOADED': {
+        const managers = await tx.teamManager.findMany({
+          where: { teamId: payload.teamId, endedAt: null, user: { isActive: true, deletedAt: null, role: { code: 'MANAGER' } } },
+          select: { userId: true },
+        });
+        managers.forEach(({ userId }) => addUser(userId));
+        break;
+      }
       case 'TASK_ASSIGNED':
       case 'TASK_REASSIGNED': {
         addUser(payload.userId);
@@ -145,6 +213,7 @@ export const createOutboxService = ({ emailSender, config = env }) => {
 
   const titleForEvent = (eventType, _payload) => {
     const titles = {
+      TASK_ASSIGNEE_OVERLOADED: 'Responsável com carga elevada',
       TASK_ASSIGNED: 'Nova atribuição de tarefa',
       TASK_REASSIGNED: 'Tarefa reatribuída',
       ASSIGNMENT_ACCEPTED: 'Atribuição aceita',
@@ -172,6 +241,7 @@ export const createOutboxService = ({ emailSender, config = env }) => {
   const bodyForEvent = (eventType, payload, appBaseUrl) => {
     const taskUrl = `${appBaseUrl}/kanban/tarefas/${payload.taskId}`;
     const bodies = {
+      TASK_ASSIGNEE_OVERLOADED: `O responsável da tarefa tem seis ou mais atribuições ativas. Acesse: ${taskUrl}`,
       TASK_ASSIGNED: `Você foi atribuído à tarefa #${payload.publicNumber ?? payload.taskId}. ${payload.reason ?? ''} Acesse: ${taskUrl}`,
       TASK_REASSIGNED: `A tarefa #${payload.publicNumber ?? payload.taskId} foi reatribuída para você. ${payload.reason ?? ''} Acesse: ${taskUrl}`,
       ASSIGNMENT_ACCEPTED: `Você aceitou a atribuição da tarefa #${payload.publicNumber ?? payload.taskId}. Acesse: ${taskUrl}`,
@@ -221,15 +291,16 @@ export const createOutboxService = ({ emailSender, config = env }) => {
     if (!NOTIFICATION_EVENTS.has(eventType)) return { processed: true, skipped: true };
 
     const recipients = await recipientsForEvent(tx, eventType, payload);
-    const title = titleForEvent(eventType, payload);
-    const body = bodyForEvent(eventType, payload, appBaseUrl);
+    const title = INTERNAL_EVENTS[eventType] ?? titleForEvent(eventType, payload);
+    const body = Object.hasOwn(INTERNAL_EVENTS, eventType)
+      ? title + '. Consulte o histórico da tarefa.' : bodyForEvent(eventType, payload, appBaseUrl);
 
     for (const userId of recipients) {
       const preference = await tx.notificationPreference.findUnique({
         where: { userId_notificationType: { userId, notificationType: eventType } },
       });
       const internalEnabled = preference ? preference.internalEnabled : true;
-      const emailEnabled = preference ? preference.emailEnabled : true;
+      const emailEnabled = !Object.hasOwn(INTERNAL_EVENTS, eventType) && eventType !== 'TASK_ASSIGNEE_OVERLOADED' && (preference ? preference.emailEnabled : true);
 
       if (internalEnabled) {
         await tx.notification.upsert({
