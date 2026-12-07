@@ -10,7 +10,7 @@ import { scopeWhere, lockTaskPointer } from '../tasks/task.service.js';
 import { requireExpectedVersion } from '../tasks/task.policy.js';
 import { createAttachmentService } from '../attachments/attachment.service.js';
 import { addAdministrativeDays, administrativeBalance, administrativeValidity } from '../deadline/administrative-clock.js';
-import { accessConflict, nextDiligenceState, nextDiligenceStep, openStatuses } from './diligence.policy.js';
+import { accessConflict, netSuspensionMilliseconds, nextDiligenceState, nextDiligenceStep, openStatuses } from './diligence.policy.js';
 
 const uuid = z.string().uuid();
 const taskParams = z.object({ taskId: uuid });
@@ -23,40 +23,120 @@ const common = {
 };
 const draft = z.object({
   params: taskParams, body: z.object({
-    ...common, recipientType: z.enum(['INTERNAL','EXTERNAL']), recipientId: uuid.optional(),
+    ...common,
+    ruleSetId: uuid.optional(),
+    recipientType: z.enum(['INTERNAL', 'EXTERNAL']),
+    recipientId: uuid.optional(),
     recipientName: z.string().trim().min(3).max(160),
     recipientEmail: z.email().max(254).optional(),
   }).refine(({ recipientType, recipientId }) => (recipientType === 'INTERNAL') === Boolean(recipientId)),
 });
 const event = z.object({
   params: eventParams, body: z.object({
-    ...common, kind: z.enum(['SEND','RECEIVE','RESPOND','CLOSE_MET','CLOSE_UNMET','CANCEL']),
+    ...common,
+    kind: z.enum(['SEND', 'RECEIVE', 'RESPOND', 'CLOSE_MET', 'CLOSE_UNMET', 'CANCEL']),
     officialReference: z.string().trim().min(3).max(255).optional(),
     occurredAt: z.iso.datetime().optional(),
   }),
 });
 const person = { select: { id: true, name: true } };
 const calendar = { include: { calendar: true, schedules: true, exceptions: true } };
+const defaultCalendarFallback = {
+  calendar: { timezone: 'America/Cuiaba' },
+  schedules: [1, 2, 3, 4, 5].map((dayOfWeek) => ({ dayOfWeek, startTime: '08:00', endTime: '18:00', isWorkingDay: true })),
+  exceptions: [],
+};
 const missing = () => new AppError(404, 'DILIGENCE_NOT_FOUND', 'Tarefa ou diligência não encontrada.');
 const denied = () => new AppError(403, 'DILIGENCE_FORBIDDEN', 'Sem autorização para este evento.');
 
 async function available(db) {
   const [{ count }] = await db.$queryRaw`SELECT COUNT(*) count FROM information_schema.TABLES
-    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('task_diligences','task_diligence_events','task_diligence_attachments','task_process_bindings')`;
-  return Number(count) === 4;
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('task_diligences','task_diligence_events','task_diligence_attachments')`;
+  return Number(count) === 3;
 }
 
-const managerial = (actor) => ['SECRETARY','MANAGER'].includes(actor.roleCode);
-const initialRecord = (tx, taskId) => tx.taskProcessBinding.findUnique({
-  where: { taskId }, include: { ruleVersion: { include: { steps: { orderBy: { position: 'asc' } } } }, calendarVersion: calendar },
-});
+async function hasRuleSetsTable(db) {
+  if (!db.diligenceRuleSet) return false;
+  const [{ count }] = await db.$queryRaw`SELECT COUNT(*) count FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('diligence_rule_sets','diligence_rule_steps')`;
+  return Number(count) === 2;
+}
 
-function suspension(item, binding) {
+async function hasBindingsTable(db) {
+  const [{ count }] = await db.$queryRaw`SELECT COUNT(*) count FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='task_process_bindings'`;
+  return Number(count) === 1;
+}
+
+const managerial = (actor) => ['SECRETARY', 'MANAGER'].includes(actor.roleCode);
+const initialRecord = async (tx, taskId) => (
+  await hasBindingsTable(tx)
+    ? tx.taskProcessBinding.findUnique({
+      where: { taskId },
+      include: { ruleVersion: { include: { steps: { orderBy: { position: 'asc' } } } }, calendarVersion: calendar },
+    })
+    : null
+);
+
+async function resolveTeamCalendar(tx, teamId) {
+  const wc = await tx.workCalendar.findUnique({
+    where: { teamId },
+    include: { activeVersion: calendar },
+  });
+  return wc?.activeVersion ?? defaultCalendarFallback;
+}
+
+async function resolveRuleForCycle(tx, { cycle, binding, now, requestedRuleSetId }) {
+  const ruleSetsReady = await hasRuleSetsTable(tx);
+  if (cycle?.diligenceRuleSetId && ruleSetsReady) {
+    if (requestedRuleSetId && requestedRuleSetId !== cycle.diligenceRuleSetId) {
+      throw accessConflict('A regra de diligência já está vinculada ao ciclo atual e não pode ser alterada.');
+    }
+    const bound = await tx.diligenceRuleSet.findUnique({
+      where: { id: cycle.diligenceRuleSetId },
+      include: { steps: { orderBy: { position: 'asc' } } },
+    });
+    if (bound) return { source: 'ruleSet', ruleSet: bound, steps: bound.steps, max: bound.maxDiligences, suspendOnDispatch: bound.suspendOnDispatch, timeoutPolicy: bound.timeoutPolicy, availableRuleSets: [] };
+  }
+
+  if (binding?.ruleVersion) {
+    return {
+      source: 'legacyBinding',
+      ruleVersion: binding.ruleVersion,
+      steps: binding.ruleVersion.steps,
+      max: binding.ruleVersion.steps.length,
+      suspendOnDispatch: binding.ruleVersion.suspendOnDispatch,
+      timeoutPolicy: binding.ruleVersion.timeoutPolicy,
+      availableRuleSets: [],
+    };
+  }
+
+  if (!ruleSetsReady) return null;
+  const approvedSets = await tx.diligenceRuleSet.findMany({
+    where: { status: 'APPROVED', effectiveFrom: { lte: now } },
+    include: { steps: { orderBy: { position: 'asc' } } },
+    orderBy: [{ isDefault: 'desc' }, { version: 'desc' }, { createdAt: 'asc' }],
+  });
+  const chosen = requestedRuleSetId
+    ? approvedSets.find((s) => s.id === requestedRuleSetId)
+    : approvedSets.find((s) => s.isDefault) ?? approvedSets[0];
+  if (!chosen) return null;
+  return {
+    source: 'ruleSet',
+    ruleSet: chosen,
+    steps: chosen.steps,
+    max: chosen.maxDiligences,
+    suspendOnDispatch: chosen.suspendOnDispatch,
+    timeoutPolicy: chosen.timeoutPolicy,
+    availableRuleSets: approvedSets.map(({ id, code, name, version, maxDiligences, suspendOnDispatch, timeoutPolicy, isDefault, steps }) => ({
+      id, code, name, version, maxDiligences, suspendOnDispatch, timeoutPolicy, isDefault, steps,
+    })),
+  };
+}
+
+function suspension(item, rule) {
   if (!item.suspendFrom) return [];
-  // Quando a regra permite retomar no vencimento, o relógio independe de
-  // lançamento posterior. A última diligência nunca suspende indefinidamente.
-  const hardEnd = binding.ruleVersion.timeoutPolicy === 'RESUME_AT_DEADLINE' ||
-    item.ordinal === binding.ruleVersion.steps.length;
+  const hardEnd = rule.timeoutPolicy === 'RESUME_AT_DEADLINE' || item.ordinal === rule.max;
   const endAt = hardEnd && item.dueAt && (!item.suspendUntil || item.suspendUntil > item.dueAt)
     ? item.dueAt : item.suspendUntil;
   return [{ startAt: item.suspendFrom, endAt }];
@@ -71,7 +151,7 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
     const actor = req.auth;
     const items = await available(prisma) ? await prisma.taskDiligence.findMany({
       where: {
-        recipientId: actor.userId, recipientType: 'INTERNAL', status: { in: ['SENT','WAITING_RESPONSE'] },
+        recipientId: actor.userId, recipientType: 'INTERNAL', status: { in: ['SENT', 'WAITING_RESPONSE'] },
         task: { deletedAt: null, team: { OR: [
           { memberships: { some: { userId: actor.userId, leftAt: null } } },
           { managers: { some: { userId: actor.userId, endedAt: null } } },
@@ -89,24 +169,23 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
 
   router.get('/diligences/overview', auth, validate(z.object({
     query: z.object({
-      teamId: uuid.optional(), processTypeId: uuid.optional(), responsibleId: uuid.optional(),
-      status: z.enum([...openStatuses, 'CLOSED_MET', 'CLOSED_UNMET', 'CANCELLED']).optional(),
-      filter: z.enum(['open','overdue','response','pendingClose']).optional(),
-      page: z.coerce.number().int().min(1).max(10000).default(1),
+      page: z.coerce.number().int().min(1).default(1),
+      status: z.enum(['DRAFT', 'SENT', 'WAITING_RESPONSE', 'RESPONSE_RECORDED', 'CLOSED_MET', 'CLOSED_UNMET', 'CANCELLED']).optional(),
+      filter: z.enum(['overdue', 'pendingClose', 'suspended']).optional(),
     }),
   })), asyncHandler(async (req, res) => {
+    const actor = req.auth;
+    if (!['ADMIN_MASTER', 'SECRETARY', 'MANAGER'].includes(actor.roleCode)) throw denied();
     if (!await available(prisma)) return res.json({ data: { available: false, items: [], total: 0 } });
-    const { teamId, processTypeId, responsibleId, status, filter, page } = req.validated.query;
-    const taskScope = {
-      deletedAt: null, ...scopeWhere(req.auth), ...(teamId && { teamId }),
-      AND: responsibleId ? [{ currentCycle: { assignments: { some: { userId: responsibleId, endedAt: null } } } }] : [],
+    const { page, status, filter } = req.validated.query;
+    const now = new Date();
+    const filters = {
+      overdue: { status: { in: ['SENT', 'WAITING_RESPONSE'] }, dueAt: { lt: now } },
+      pendingClose: { OR: [{ status: 'RESPONSE_RECORDED' }, { status: { in: ['SENT', 'WAITING_RESPONSE'] }, dueAt: { lt: now } }] },
+      suspended: { suspendFrom: { not: null }, suspendUntil: null },
     };
-    const due = { dueAt: { lt: new Date() }, status: { in: ['SENT','WAITING_RESPONSE'] } };
-    const filters = { open: { status: { in: openStatuses } }, overdue: due, response: { status: 'RESPONSE_RECORDED' },
-      pendingClose: { OR: [due, { status: 'RESPONSE_RECORDED' }] } };
     const where = {
-      task: { is: taskScope },
-      ...(processTypeId && { ruleVersion: { action: { processTypeId } } }),
+      task: { deletedAt: null, ...scopeWhere(actor) },
       AND: [...(status ? [{ status }] : []), ...(filter ? [filters[filter]] : [])],
     };
     const [items, total] = await Promise.all([
@@ -125,26 +204,38 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
     const actor = req.auth;
     const task = await prisma.task.findFirst({
       where: { id: taskId, deletedAt: null, ...scopeWhere(actor) },
-      select: { teamId: true, currentCycle: { select: {
-        id: true, status: true, version: true, closedAt: true, assignments: {
-          where: { endedAt: null }, select: { userId: true },
+      select: {
+        teamId: true,
+        currentCycle: {
+          select: {
+            id: true, status: true, version: true, openedAt: true, closedAt: true,
+            executionDeadlineAt: true,
+            ...(prisma.diligenceRuleSet ? { diligenceRuleSetId: true } : {}),
+            assignments: { where: { endedAt: null }, select: { userId: true, acceptedAt: true } },
+          },
         },
-      } } },
+      },
     });
     if (!task) throw missing();
-    const binding = await available(prisma) ? await initialRecord(prisma, taskId) : null;
-    if (!binding) return res.json({ data: { applicable: false, items: [] } });
+    if (!await available(prisma)) return res.json({ data: { applicable: false, items: [] } });
+
+    const now = new Date();
     const cycle = task.currentCycle;
+    const binding = await initialRecord(prisma, taskId);
+    const resolvedRule = await resolveRuleForCycle(prisma, { cycle, binding, now });
+    if (!resolvedRule) return res.json({ data: { applicable: false, items: [] } });
+
     const inProgress = Boolean(cycle && !cycle.closedAt && cycle.status === 'IN_PROGRESS');
-    const canWork = inProgress && (managerial(actor) || cycle.assignments.some(({ userId }) => userId === actor.userId));
+    const isAssigned = Boolean(cycle?.assignments.some(({ userId }) => userId === actor.userId));
+    const canWork = inProgress && actor.roleCode !== 'ADMIN_MASTER' && (managerial(actor) || isAssigned);
+
     const all = await prisma.taskDiligence.findMany({
       where: { taskId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: { events: { orderBy: { createdAt: 'asc' }, include: {
         actor: person, attachments: { select: { attachment: { select: { id: true, originalName: true, deletedAt: true } } } },
       } } },
     });
-    const now = new Date();
-    const rule = binding.ruleVersion;
+
     const recipients = canWork ? await prisma.user.findMany({
       where: { isActive: true, deletedAt: null, OR: [
         { memberships: { some: { teamId: task.teamId, leftAt: null } } },
@@ -152,7 +243,7 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
       ] },
       ...person, orderBy: { name: 'asc' },
     }) : [];
-    const validFrom = binding.analysisStartAt;
+
     const leaveSuspensions = await prisma.taskAdministrativeLeave?.findMany({
       where: { taskId },
       select: { startAt: true, returnedAt: true },
@@ -166,23 +257,65 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
       ...returnSuspensions.flatMap((item) => item.pauseIntervals.map((pause) =>
         ({ startAt: pause.startedAt, endAt: pause.endedAt }))),
     ];
-    const balance = validFrom ? administrativeBalance({
-      start: validFrom, observedAt: now, days: rule.analysisDays, version: binding.calendarVersion,
-      unit: rule.unit,
-      suspensions: [...all.flatMap((item) => suspension(item, binding)), ...extraSuspensions],
-    }) : null;
-    const validity = binding.validityEndsAt && rule.validityLeadDays ? administrativeValidity({
-      endsAt: binding.validityEndsAt, leadDays: rule.validityLeadDays, noticeDays: rule.noticeBeforeDays,
+
+    const validFrom = binding ? binding.analysisStartAt : (cycle?.assignments[0]?.acceptedAt ?? cycle?.openedAt ?? null);
+    let balance = null;
+    if (binding && validFrom) {
+      balance = administrativeBalance({
+        start: validFrom, observedAt: now, days: binding.ruleVersion.analysisDays,
+        version: binding.calendarVersion, unit: binding.ruleVersion.unit,
+        suspensions: [...all.flatMap((item) => suspension(item, resolvedRule)), ...extraSuspensions],
+      });
+    } else if (cycle) {
+      const cycleSuspensions = [
+        ...all.filter((item) => item.cycleId === cycle.id).flatMap((item) => suspension(item, resolvedRule)),
+        ...extraSuspensions,
+      ];
+      const suspended = cycleSuspensions.some(({ startAt, endAt }) => startAt <= now && (!endAt || now < endAt));
+      const remainingMs = cycle.executionDeadlineAt ? Math.max(0, cycle.executionDeadlineAt.getTime() - now.getTime()) : null;
+      balance = {
+        suspended,
+        remaining: remainingMs !== null ? Math.ceil(remainingMs / 86_400_000) : null,
+        projectedDeadline: suspended ? null : (cycle.executionDeadlineAt ?? null),
+      };
+    }
+
+    const validity = binding?.validityEndsAt && binding?.ruleVersion?.validityLeadDays ? administrativeValidity({
+      endsAt: binding.validityEndsAt, leadDays: binding.ruleVersion.validityLeadDays, noticeDays: binding.ruleVersion.noticeBeforeDays,
       version: binding.calendarVersion, observedAt: now,
     }) : null;
+
+    const cycleDiligences = all.filter((item) => item.cycleId === cycle?.id);
+    const usedInCycle = cycleDiligences.filter((item) => item.ordinal !== null).length;
+    const hasOpen = cycleDiligences.some((item) => openStatuses.includes(item.status));
+    const nextOrdinal = usedInCycle + 1;
+    const nextStep = resolvedRule.steps.find((s) => s.position === nextOrdinal) ?? null;
+
     res.json({ data: {
-      applicable: true, version: cycle?.version, canWork, canManage: canWork && managerial(actor), recipients,
-      canDraft: canWork && Boolean(validFrom) && !all.some((item) => openStatuses.includes(item.status)) &&
-        all.filter((item) => item.ordinal !== null).length < rule.steps.length,
-      max: rule.steps.length, used: all.filter((item) => item.ordinal !== null).length,
-      originalDeadlineAt: binding.originalDeadlineAt, validityEndsAt: binding.validityEndsAt, validity, balance,
+      applicable: true,
+      version: cycle?.version,
+      canWork,
+      canManage: canWork && managerial(actor),
+      recipients,
+      canDraft: canWork && Boolean(validFrom) && !hasOpen && usedInCycle < resolvedRule.max,
+      max: resolvedRule.max,
+      used: usedInCycle,
+      ruleSet: {
+        id: resolvedRule.ruleSet?.id ?? null,
+        name: resolvedRule.ruleSet?.name ?? resolvedRule.ruleVersion?.reference ?? 'Regra de diligência',
+        version: resolvedRule.ruleSet?.version ?? resolvedRule.ruleVersion?.revision ?? 1,
+        suspendOnDispatch: resolvedRule.suspendOnDispatch,
+        timeoutPolicy: resolvedRule.timeoutPolicy,
+        nextStep: nextStep ? { position: nextStep.position, days: nextStep.days, unit: nextStep.unit } : null,
+        lockedToCycle: Boolean(cycle?.diligenceRuleSetId || binding),
+      },
+      availableRuleSets: resolvedRule.availableRuleSets,
+      originalDeadlineAt: binding ? binding.originalDeadlineAt : (cycle?.executionDeadlineAt ?? null),
+      validityEndsAt: binding?.validityEndsAt ?? null,
+      validity,
+      balance,
       items: all.map(({ recipientEmail: _email, ...item }) => ({ ...item,
-        overdue: ['SENT','WAITING_RESPONSE'].includes(item.status) && item.dueAt < now,
+        overdue: ['SENT', 'WAITING_RESPONSE'].includes(item.status) && item.dueAt < now,
         current: item.cycleId === cycle?.id,
       })),
     } });
@@ -214,27 +347,38 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
           if (!visible && !receiving) throw missing();
           const { task, parentCycle } = await lockTaskPointer(tx, params.taskId);
           const cycle = await tx.taskCycle.findUniqueOrThrow({
-            where: { id: task.currentCycleId }, include: { assignments: { where: { endedAt: null }, select: { userId: true } } },
+            where: { id: task.currentCycleId },
+            include: { assignments: { where: { endedAt: null }, select: { id: true, userId: true, acceptedAt: true, deadlineAt: true } } },
           });
           if (cycle.closedAt || parentCycle?.closedAt || cycle.status !== 'IN_PROGRESS') throw accessConflict('O ciclo precisa estar em andamento.');
           requireExpectedVersion(cycle, body.expectedVersion);
           if (!await available(tx)) throw new AppError(503, 'DILIGENCE_UNAVAILABLE', 'Diligências aguardam migração.');
+
+          const now = new Date();
           const binding = await initialRecord(tx, task.id);
-          if (!binding?.analysisStartAt) throw accessConflict('A tarefa ainda não tem prazo administrativo iniciado.');
+          if (binding && !binding.analysisStartAt) throw accessConflict('A tarefa ainda não tem prazo administrativo iniciado.');
+
           if (actor.roleCode === 'ADMIN_MASTER') throw denied();
           if (!managerial(actor) && receiving?.cycleId !== cycle.id &&
             !cycle.assignments.some(({ userId }) => userId === actor.userId)) throw denied();
           const kind = creating ? 'DRAFTED' : body.kind;
-          if (['SEND','CANCEL','CLOSE_MET','CLOSE_UNMET'].includes(kind) && !managerial(actor)) throw denied();
-          const now = new Date();
+          if (['SEND', 'CANCEL', 'CLOSE_MET', 'CLOSE_UNMET'].includes(kind) && !managerial(actor)) throw denied();
+
           const when = body.occurredAt ? new Date(body.occurredAt) : now;
-          if (when > now || when < cycle.openedAt || when < binding.analysisStartAt) throw accessConflict('Data oficial fora do ciclo.');
+          const lowerBound = binding?.analysisStartAt ?? cycle.openedAt;
+          if (when > now || when < cycle.openedAt || when < lowerBound) throw accessConflict('Data oficial fora do ciclo.');
           if (body.occurredAt && !managerial(actor)) throw denied();
-          const existing = await tx.taskDiligence.findMany({ where: { taskId: task.id } });
+
+          const resolvedRule = await resolveRuleForCycle(tx, {
+            cycle, binding, now, requestedRuleSetId: creating ? body.ruleSetId : undefined,
+          });
+          if (!resolvedRule) throw accessConflict('Nenhuma regra de diligência configurada.');
+
+          const existing = await tx.taskDiligence.findMany({ where: { taskId: task.id, cycleId: cycle.id } });
           const consumed = existing.filter((item) => item.ordinal !== null).length;
           let record;
           if (creating) {
-            const step = nextDiligenceStep(binding.ruleVersion.steps, consumed, existing.some((item) => openStatuses.includes(item.status)));
+            const step = nextDiligenceStep(resolvedRule.steps, consumed, existing.some((item) => openStatuses.includes(item.status)));
             if (body.recipientId) {
               const recipient = await tx.user.findFirst({ where: {
                 id: body.recipientId, isActive: true, deletedAt: null, OR: [
@@ -244,11 +388,26 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
               } });
               if (!recipient) throw denied();
             }
+            if (resolvedRule.source === 'ruleSet' && !cycle.diligenceRuleSetId && resolvedRule.ruleSet) {
+              await tx.taskCycle.update({
+                where: { id: cycle.id },
+                data: { diligenceRuleSetId: resolvedRule.ruleSet.id },
+              });
+            }
             record = await tx.taskDiligence.create({ data: {
-              id: randomUUID(), taskId: task.id, cycleId: cycle.id, ruleVersionId: binding.ruleVersionId,
-              createdById: actor.userId, recipientType: body.recipientType, recipientId: body.recipientId,
-              recipientName: body.recipientName, recipientEmail: body.recipientEmail,
-              status: 'DRAFT', days: step.days, unit: step.unit,
+              id: randomUUID(),
+              taskId: task.id,
+              cycleId: cycle.id,
+              ruleVersionId: binding?.ruleVersionId ?? null,
+              ...(resolvedRule.ruleSet ? { diligenceRuleSetId: resolvedRule.ruleSet.id } : {}),
+              createdById: actor.userId,
+              recipientType: body.recipientType,
+              recipientId: body.recipientId,
+              recipientName: body.recipientName,
+              recipientEmail: body.recipientEmail,
+              status: 'DRAFT',
+              days: step.days,
+              unit: step.unit,
             } });
           } else {
             const current = existing.find((item) => item.id === params.id && item.cycleId === cycle.id);
@@ -257,21 +416,65 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
               (current.receivedAt && when < current.receivedAt) ||
               (current.responseAt && when < current.responseAt)) throw accessConflict('A data conflita com eventos anteriores.');
             const status = nextDiligenceState(current.status, kind, { dueAt: current.dueAt, now: when });
-            if (['SEND','RESPOND'].includes(kind) && !body.officialReference) throw accessConflict('Informe a referência oficial.');
+            if (['SEND', 'RESPOND'].includes(kind) && !body.officialReference) throw accessConflict('Informe a referência oficial.');
             const change = { status };
             if (kind === 'SEND') {
-              const step = nextDiligenceStep(binding.ruleVersion.steps, consumed, existing.some((item) =>
+              const step = nextDiligenceStep(resolvedRule.steps, consumed, existing.some((item) =>
                 item.id !== current.id && openStatuses.includes(item.status)));
+              const calVersion = binding?.calendarVersion ?? await resolveTeamCalendar(tx, task.teamId);
               Object.assign(change, {
-                sentAt: when, dueAt: addAdministrativeDays({ start: when, days: step.days, version: binding.calendarVersion, unit: step.unit }),
-                ordinal: step.position, days: step.days, unit: step.unit,
-                suspendFrom: binding.ruleVersion.suspendOnDispatch ? when : null,
+                sentAt: when,
+                dueAt: addAdministrativeDays({ start: when, days: step.days, version: calVersion, unit: step.unit }),
+                ordinal: step.position,
+                days: step.days,
+                unit: step.unit,
+                suspendFrom: resolvedRule.suspendOnDispatch ? when : null,
               });
             }
             if (kind === 'RECEIVE') change.receivedAt = when;
             if (kind === 'RESPOND') change.responseAt = when;
-            if (current.suspendFrom && !current.suspendUntil && ['RESPOND','CANCEL','CLOSE_MET','CLOSE_UNMET'].includes(kind)) {
+            if (current.suspendFrom && !current.suspendUntil && ['RESPOND', 'CANCEL', 'CLOSE_MET', 'CLOSE_UNMET'].includes(kind)) {
               change.suspendUntil = when;
+              if (!binding && cycle.executionDeadlineAt) {
+                const leaves = await tx.taskAdministrativeLeave?.findMany({
+                  where: { taskId: task.id, cycleId: cycle.id },
+                  select: { startAt: true, returnedAt: true },
+                }) ?? [];
+                const returns = await tx.taskRequest?.findMany({
+                  where: { cycleId: cycle.id, type: 'RETURN', status: 'APPROVED' },
+                  select: { pauseIntervals: { select: { startedAt: true, endedAt: true } } },
+                }) ?? [];
+                const otherSuspensions = [
+                  ...existing.filter((d) => d.id !== current.id && d.suspendFrom).map((d) => ({ startAt: d.suspendFrom, endAt: d.suspendUntil })),
+                  ...leaves.map((l) => ({ startAt: l.startAt, endAt: l.returnedAt })),
+                  ...returns.flatMap((r) => r.pauseIntervals.map((p) => ({ startAt: p.startedAt, endAt: p.endedAt }))),
+                ];
+                const netMs = netSuspensionMilliseconds(current.suspendFrom, when, otherSuspensions);
+                if (netMs > 0) {
+                  const newDeadline = new Date(cycle.executionDeadlineAt.getTime() + netMs);
+                  await tx.taskCycle.update({
+                    where: { id: cycle.id },
+                    data: { executionDeadlineAt: newDeadline, deadlineAt: newDeadline },
+                  });
+                  if (cycle.assignments[0]?.id) {
+                    await tx.taskAssignment.update({
+                      where: { id: cycle.assignments[0].id },
+                      data: { deadlineAt: newDeadline },
+                    });
+                  }
+                  await tx.deadlineChange.create({
+                    data: {
+                      id: randomUUID(),
+                      cycleId: cycle.id,
+                      oldDeadlineAt: cycle.executionDeadlineAt,
+                      newDeadlineAt: newDeadline,
+                      kind: 'DILIGENCE_SUSPENSION',
+                      reason: `Suspensão de prazo durante diligência ${current.ordinal ?? ''}`.trim(),
+                      changedById: actor.userId,
+                    },
+                  });
+                }
+              }
             }
             record = await tx.taskDiligence.update({ where: { id: current.id }, data: change });
           }

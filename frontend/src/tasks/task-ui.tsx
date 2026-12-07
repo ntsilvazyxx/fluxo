@@ -14,7 +14,8 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { AdvancedColorPicker } from './AdvancedColorPicker.tsx';
 import {
@@ -83,11 +84,12 @@ export function TaskCard({
   const navigate = useNavigate();
   const menu = useRef<HTMLDetailsElement | null>(null);
   const paletteRef = useRef<HTMLDivElement | null>(null);
+  const palettePopoverRef = useRef<HTMLDivElement | null>(null);
   const paletteBtnRef = useRef<HTMLButtonElement | null>(null);
   const summaryRef = useRef<HTMLDivElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
-  const [popoverPlacement, setPopoverPlacement] = useState<'bottom' | 'top'>('bottom');
+  const [paletteCoords, setPaletteCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [positionStyle, setPositionStyle] = useState<React.CSSProperties>({});
   const target = `/kanban/tarefas/${task.id}${search}`;
@@ -141,17 +143,41 @@ export function TaskCard({
     });
   };
 
-  // Posicionamento inteligente da paleta (abre para cima se o espaço inferior for insuficiente)
-  useEffect(() => {
-    if (!paletteOpen || !paletteBtnRef.current) return;
+  const updatePalettePosition = useCallback(() => {
+    if (!paletteBtnRef.current) return;
     const rect = paletteBtnRef.current.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    if (spaceBelow < 310) {
-      setPopoverPlacement('top');
+    const margin = 8;
+    const popoverW = isAdvancedOpen ? Math.min(270, window.innerWidth - margin * 2) : 192;
+    const estimatedH = isAdvancedOpen ? 360 : 210;
+    const spaceBelow = window.innerHeight - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+
+    let top = rect.bottom + 6;
+    if (spaceBelow < estimatedH && spaceAbove > spaceBelow) {
+      top = Math.max(margin, rect.top - estimatedH - 6);
     } else {
-      setPopoverPlacement('bottom');
+      top = Math.min(top, Math.max(margin, window.innerHeight - estimatedH - margin));
     }
-  }, [paletteOpen, isAdvancedOpen]);
+
+    let left = rect.right - popoverW;
+    if (left < margin) left = margin;
+    if (left + popoverW > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - popoverW - margin);
+    }
+    setPaletteCoords({ top, left });
+  }, [isAdvancedOpen]);
+
+  // Posicionamento inteligente da paleta via Portal (sem sobrepor nem vazar da viewport)
+  useEffect(() => {
+    if (!paletteOpen) return;
+    updatePalettePosition();
+    window.addEventListener('resize', updatePalettePosition);
+    window.addEventListener('scroll', updatePalettePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePalettePosition);
+      window.removeEventListener('scroll', updatePalettePosition, true);
+    };
+  }, [paletteOpen, updatePalettePosition]);
 
   // Teclado e clique fora para a paleta
   useEffect(() => {
@@ -167,7 +193,10 @@ export function TaskCard({
       }
     };
     const onMouseDown = (e: MouseEvent) => {
-      if (paletteRef.current && !paletteRef.current.contains(e.target as Node)) {
+      const targetNode = e.target as Node;
+      const inTrigger = paletteRef.current?.contains(targetNode);
+      const inPopover = palettePopoverRef.current?.contains(targetNode);
+      if (!inTrigger && !inPopover) {
         setPaletteOpen(false);
         setIsAdvancedOpen(false);
       }
@@ -252,7 +281,7 @@ export function TaskCard({
       <Link
         to={target}
         aria-label={`Abrir tarefa #${task.publicNumber}: ${c.title}`}
-        className={`block rounded-xl ${compact || onColorChange ? 'p-3 pr-20' : 'p-4'}`}
+        className={`block rounded-xl ${compact || onColorChange ? 'p-2.5 pr-16' : 'p-3'}`}
         onClick={(e) => {
           if (onSelect) {
             e.preventDefault();
@@ -282,38 +311,44 @@ export function TaskCard({
           <span className={`text-xs font-bold ${colorConfig.numberClass}`}>#{task.publicNumber}</span>
           <PriorityBadge priority={c.priority} />
         </div>
-        <h3 className={`mt-2 line-clamp-2 text-sm font-bold leading-5 ${colorConfig.textClass}`} title={c.title}>
+        <h3 className={`mt-1.5 line-clamp-2 text-[13px] font-bold leading-snug ${colorConfig.textClass}`} title={c.title}>
           {c.title}
         </h3>
-        {(task.deliberationPending || task.diligence) && <div className="mt-1 flex flex-wrap gap-1 text-xs">
-          {task.deliberationPending && <span className="rounded bg-amber-100 px-2 py-1 text-amber-950">Deliberação pendente</span>}
-          {task.diligence && <span className="rounded bg-amber-100 px-2 py-1 text-amber-950">Diligência {task.diligence.ordinal} de {task.diligence.max}</span>}
-          {task.diligence?.suspended && <span className="rounded bg-slate-100 px-2 py-1 text-slate-800">Análise suspensa</span>}
-          {task.diligence?.overdue && <span className="rounded bg-red-100 px-2 py-1 text-red-900">Diligência vencida</span>}
-          {task.diligence?.pendingClose && <span className="rounded bg-amber-100 px-2 py-1 text-amber-950">Encerramento pendente</span>}
+        {(task.deliberationPending || task.diligence) && <div className="mt-1.5 flex flex-wrap gap-1 text-[11px]">
+          {task.deliberationPending && <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-950">Deliberação pendente</span>}
+          {task.diligence && <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-950">Diligência {task.diligence.ordinal} de {task.diligence.max}</span>}
+          {task.diligence?.suspended && <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-800">Análise suspensa</span>}
+          {task.diligence?.overdue && <span className="rounded bg-red-100 px-1.5 py-0.5 font-medium text-red-900">Diligência vencida</span>}
+          {task.diligence?.pendingClose && <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-950">Encerramento pendente</span>}
         </div>}
-        {task.linkCount > 0 && <span className="mr-2 mt-1 inline-flex items-center gap-1 text-xs" aria-label={`${task.linkCount} links`}><Link2 size={13} aria-hidden="true" />{task.linkCount}</span>}
-        {task.attachmentCount > 0 && <span className="mt-1 inline-flex items-center gap-1 text-xs" aria-label={`${task.attachmentCount} anexos`}><Paperclip size={13} aria-hidden="true" />{task.attachmentCount}</span>}
-        <p className={`mt-1 truncate text-xs ${colorConfig.mutedClass}`} title={task.team?.name ?? 'Sem equipe'}>
-          {task.team?.name ?? 'Sem equipe'}
-        </p>
-        <div className={`mt-3 space-y-1.5 text-xs ${colorConfig.mutedClass}`}>
+        <div className={`mt-2 space-y-1 text-xs ${colorConfig.mutedClass}`}>
+          <p className="truncate" title={task.team?.name ?? 'Sem equipe'}>
+            {task.team?.name ?? 'Sem equipe'}
+          </p>
           <p className="flex min-w-0 items-center gap-1.5">
-            <UserRound size={13} className="shrink-0" />
+            <UserRound size={12} className="shrink-0" />
             <span className="truncate">
               {c.assignment?.user?.name ?? (personal && c.status === 'COMPLETED' ? 'Concluída por você' : 'Sem responsável atual')}
             </span>
           </p>
-          <p className={`flex items-start gap-1.5 ${c.overdue ? (colorConfig.isDark ? 'font-bold text-red-300' : 'font-bold text-danger') : ''}`}>
-            {c.overdue ? <AlertTriangle size={13} className="mt-0.5 shrink-0" /> : <CalendarClock size={13} className="mt-0.5 shrink-0" />}
-            <span>
-              {c.deadlineAt ? new Date(c.deadlineAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'Sem prazo'}
-              {c.overdue ? ' · Atrasada' : ''}
-            </span>
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <p className={`flex items-center gap-1 ${c.overdue ? (colorConfig.isDark ? 'font-bold text-red-300' : 'font-bold text-danger') : ''}`}>
+              {c.overdue ? <AlertTriangle size={12} className="shrink-0" /> : <CalendarClock size={12} className="shrink-0" />}
+              <span>
+                {c.deadlineAt ? new Date(c.deadlineAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'Sem prazo'}
+                {c.overdue ? ' · Atrasada' : ''}
+              </span>
+            </p>
+            {(task.linkCount > 0 || task.attachmentCount > 0) && (
+              <div className="flex items-center gap-2 text-[11px]">
+                {task.linkCount > 0 && <span className="inline-flex items-center gap-0.5" aria-label={`${task.linkCount} links`}><Link2 size={12} aria-hidden="true" />{task.linkCount}</span>}
+                {task.attachmentCount > 0 && <span className="inline-flex items-center gap-0.5" aria-label={`${task.attachmentCount} anexos`}><Paperclip size={12} aria-hidden="true" />{task.attachmentCount}</span>}
+              </div>
+            )}
+          </div>
         </div>
         {personal && (
-          <div className="mt-2">
+          <div className="mt-1.5">
             <StatusBadge status={c.status} />
           </div>
         )}
@@ -331,14 +366,17 @@ export function TaskCard({
               type="button"
               aria-label={`Personalizar cor da tarefa #${task.publicNumber}`}
               aria-expanded={paletteOpen}
-              className={`grid size-9 cursor-pointer place-items-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-brand-700 ${colorConfig.actionIconClass}`}
+              className={`grid size-8 cursor-pointer place-items-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-brand-700 ${colorConfig.actionIconClass}`}
               onClick={togglePalette}
             >
-              <Palette size={16} />
+              <Palette size={15} />
             </button>
-            {paletteOpen && (
+            {paletteOpen && typeof document !== 'undefined' && createPortal(
               <div
-                className={`absolute right-0 z-30 ${popoverPlacement === 'top' ? 'bottom-full mb-1.5' : 'top-10'}`}
+                ref={palettePopoverRef}
+                className="fixed z-[70]"
+                style={{ top: paletteCoords.top, left: paletteCoords.left }}
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
               >
                 {isAdvancedOpen ? (
@@ -422,7 +460,8 @@ export function TaskCard({
                     )}
                   </div>
                 )}
-              </div>
+              </div>,
+              document.body,
             )}
           </div>
         )}

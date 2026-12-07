@@ -4,7 +4,7 @@ import { AppError } from '../../shared/errors/app-error.js';
 import { executeIdempotent } from '../../shared/http/idempotency.js';
 import { ACTIVE_STATUSES, requireExpectedVersion, TERMINAL_STATUSES, transitionTo } from './task.policy.js';
 import { requireSettledDiligences } from '../diligences/diligence-guard.js';
-import { bindProcess, startProcessOnAcceptance } from '../process-catalog/task-process.js';
+import { startProcessOnAcceptance } from '../process-catalog/task-process.js';
 import { administrativeIndicators } from './task-administrative-indicators.js';
 import { presentTask } from './task.presenter.js';
 import { calculateAssignmentMetrics } from '../time-accounting/time-accounting.js';
@@ -315,7 +315,7 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
       status: method === 'POST' ? 201 : 200,
       operation: async (tx) => {
         const { task, cycle } = await lockCurrent(tx, taskId);
-        await requireManagement(tx, request, task.teamId, input.reason);
+        if (!(await canManageTeam(tx, request.auth, task.teamId))) throw missing();
         if (task.createdById !== request.auth.userId) throw new AppError(403, 'FORBIDDEN', 'Somente o criador original pode editar links.');
         if (TERMINAL_STATUSES.includes(cycle.status)) throw conflict('TASK_CYCLE_CLOSED', 'O ciclo atual já foi encerrado.');
         if (!await taskLinksAvailable(tx)) throw new AppError(503, 'TASK_LINKS_UNAVAILABLE', 'Os links aguardam a atualização do banco.');
@@ -496,12 +496,11 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
           sigadocProcessLink: input.sigadocProcessLink ? input.sigadocProcessLink.trim() : null,
         },
       });
-      const processBinding = input.process ? await bindProcess(tx, { taskId, teamId: team.id, process: input.process, now }) : null;
       const cycle = await tx.taskCycle.create({ data: { id: cycleId, taskId, cycleNumber: 1, title: input.title, description: input.description, priority: input.priority, status:'AWAITING_ACCEPTANCE', deadlinePolicy:'RUNNING_CLOCK', acceptanceDurationMinutes:input.acceptanceDurationMinutes, executionDurationMinutes:input.executionDurationMinutes, acceptanceDeadlineAt, openedAt: now } });
       await tx.task.update({ where: { id: taskId }, data: { currentCycleId: cycleId } });
       await tx.taskAssignment.create({data:{id:assignmentId,cycleId,userId:responsible.id,assignedById:request.auth.userId,assignedAt:now,acceptanceDeadlineAt}});
       await chatService.ensureConversationForTask(tx, taskId, cycleId, request.auth.userId, responsible.id);
-      await audit(tx, request, { entityType:'Task',entityId:taskId,action:'TASK_CREATED_AND_ASSIGNED',afterJson:{teamId:team.id,cycleId,assignmentId,userId:responsible.id,...(processBinding && { processBinding }),deadlinePolicy:'RUNNING_CLOCK',acceptanceDeadlineAt,acceptanceDurationMinutes:input.acceptanceDurationMinutes,executionDurationMinutes:input.executionDurationMinutes,adminTaskCreationException:request.auth.roleCode==='ADMIN_MASTER',sigadocProcessNumber: input.sigadocProcessNumber ? input.sigadocProcessNumber.trim() : null, sigadocProcessLink: input.sigadocProcessLink ? input.sigadocProcessLink.trim() : null},reason:input.reason });
+      await audit(tx, request, { entityType:'Task',entityId:taskId,action:'TASK_CREATED_AND_ASSIGNED',afterJson:{teamId:team.id,cycleId,assignmentId,userId:responsible.id,deadlinePolicy:'RUNNING_CLOCK',acceptanceDeadlineAt,acceptanceDurationMinutes:input.acceptanceDurationMinutes,executionDurationMinutes:input.executionDurationMinutes,adminTaskCreationException:request.auth.roleCode==='ADMIN_MASTER',sigadocProcessNumber: input.sigadocProcessNumber ? input.sigadocProcessNumber.trim() : null, sigadocProcessLink: input.sigadocProcessLink ? input.sigadocProcessLink.trim() : null},reason:input.reason });
       await outbox(tx, taskId, cycle, 'TASK_ASSIGNED',{userId:responsible.id,assignmentId});
       await reportOverload(tx, taskId, cycle, team.id, responsible.id, assignmentId);
       await attachmentService.claimInitial(tx, request.auth.userId, cycleId, input.initialAttachmentIds, taskId);

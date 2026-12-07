@@ -8,12 +8,22 @@ type Diligence = {
   events: { id: string; kind: string; details: string; officialReference: string | null; occurredAt: string;
     actor: { name: string }; attachments: Attachment[] }[];
 };
+type RuleStep = { position: number; days: number; unit: string };
+type AvailableRuleSet = {
+  id: string; code: string; name: string; version: number; maxDiligences: number;
+  suspendOnDispatch: boolean; timeoutPolicy: string; isDefault: boolean; steps: RuleStep[];
+};
 type View = {
   applicable: boolean; items: Diligence[]; canDraft?: boolean; canWork?: boolean; canManage?: boolean;
   recipients?: { id: string; name: string }[];
   max?: number; used?: number; version?: number; originalDeadlineAt?: string; validityEndsAt?: string;
   validity?: { manifestationDeadline: string; risk: boolean; expired: boolean };
-  balance?: { remaining: number; suspended: boolean; projectedDeadline: string | null };
+  balance?: { remaining: number | null; suspended: boolean; projectedDeadline: string | null };
+  ruleSet?: {
+    id: string | null; name: string; version: number; suspendOnDispatch: boolean;
+    timeoutPolicy: string; nextStep: RuleStep | null; lockedToCycle: boolean;
+  };
+  availableRuleSets?: AvailableRuleSet[];
 };
 type Edit = { id?: string; kind: string };
 const date = (value: string) => new Date(value).toLocaleString('pt-BR');
@@ -44,6 +54,7 @@ export function TaskDiligencesPanel({ taskId, version }: { taskId: string; versi
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<Edit>();
   const [recipientType, setRecipientType] = useState('EXTERNAL');
+  const [selectedRuleSetId, setSelectedRuleSetId] = useState('');
   const path = '/tasks/' + taskId + '/diligences';
 
   const read = useCallback(async () => {
@@ -90,6 +101,7 @@ export function TaskDiligencesPanel({ taskId, version }: { taskId: string; versi
             recipientType, ...(recipientType === 'INTERNAL' && { recipientId }),
             recipientName: chosen?.name ?? fields.get('recipientName'),
             recipientEmail: fields.get('recipientEmail') || undefined,
+            ...(!data.ruleSet?.lockedToCycle && selectedRuleSetId ? { diligenceRuleSetId: selectedRuleSetId } : {}),
           }),
         }),
       });
@@ -116,21 +128,67 @@ export function TaskDiligencesPanel({ taskId, version }: { taskId: string; versi
   }
 
   if (!data?.applicable && !error) return null;
-  return <section aria-label="Diligências" className="space-y-3 rounded-xl border border-border bg-white p-4 text-sm">
-    <h3 className="font-bold">Diligências</h3>
+  const selectableRules = !data?.ruleSet?.lockedToCycle && (data?.availableRuleSets?.length ?? 0) > 1
+    ? (data?.availableRuleSets ?? [])
+    : [];
+  const chosenRule = selectableRules.find((r) => r.id === selectedRuleSetId)
+    ?? selectableRules.find((r) => r.id === data?.ruleSet?.id)
+    ?? selectableRules.find((r) => r.isDefault);
+  const activeNextOrdinal = (data?.used ?? 0) + 1;
+  const activeNextStep = chosenRule
+    ? chosenRule.steps.find((s) => s.position === activeNextOrdinal) ?? null
+    : data?.ruleSet?.nextStep ?? null;
+  const activeMax = chosenRule?.maxDiligences ?? data?.max ?? 0;
+  const activeSuspend = chosenRule?.suspendOnDispatch ?? data?.ruleSet?.suspendOnDispatch ?? true;
+
+  return <section aria-label="Diligências" className="space-y-3 rounded-xl border border-border bg-white p-3.5 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-bold">Diligências</h3>
+        {data?.applicable && (
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+            {data.used} de {data.max} no ciclo
+          </span>
+        )}
+        {data?.ruleSet && (
+          <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700">
+            {data.ruleSet.name} (v{data.ruleSet.version})
+          </span>
+        )}
+      </div>
+      {data?.canDraft && !edit && (
+        <button
+          className="action-secondary py-1.5 px-3 text-xs font-semibold"
+          type="button"
+          onClick={() => {
+            setSelectedRuleSetId(data.ruleSet?.id ?? '');
+            setEdit({ kind: 'DRAFTED' });
+          }}
+        >
+          Abrir diligência
+        </button>
+      )}
+    </div>
     {error && <p role="alert" className="text-danger">{error}</p>}
     {data?.applicable && <>
-      <p>Utilizadas: {data.used} de {data.max}</p>
-      {data.originalDeadlineAt && <p>Vencimento original: {date(data.originalDeadlineAt)}</p>}
-      {data.validityEndsAt && <p>Fim da vigência: {date(data.validityEndsAt)}</p>}
-      {data.validity && <p className={data.validity.risk ? 'text-amber-800' : undefined}>
-        Limite de manifestação: {date(data.validity.manifestationDeadline)}
-        {data.validity.risk && (data.validity.expired ? ' · Limite vencido' : ' · Risco de vigência')}
-      </p>}
-      {data.balance && <p>{data.balance.suspended ? 'Prazo de análise suspenso' : 'Prazo de análise ativo'} · Saldo {data.balance.remaining}
-        {data.balance.projectedDeadline && ' · Vencimento ' + date(data.balance.projectedDeadline)}</p>}
-      {data.items.length === 0 && <p>Nenhuma diligência registrada.</p>}
-      {data.canDraft && !edit && <button className="action-secondary" type="button" onClick={() => setEdit({ kind: 'DRAFTED' })}>Abrir diligência</button>}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+        {data.balance && (
+          <span>
+            {data.balance.suspended ? 'Prazo principal suspenso' : 'Prazo principal ativo'}
+            {data.balance.remaining !== null ? ` · Saldo: ${data.balance.remaining} dia(s)` : ''}
+            {data.balance.projectedDeadline ? ` · Vencimento: ${date(data.balance.projectedDeadline)}` : ''}
+          </span>
+        )}
+        {data.originalDeadlineAt && <span>Vencimento base: {date(data.originalDeadlineAt)}</span>}
+        {data.validityEndsAt && <span>Fim da vigência: {date(data.validityEndsAt)}</span>}
+        {data.validity && (
+          <span className={data.validity.risk ? 'text-amber-800 font-medium' : undefined}>
+            Limite de manifestação: {date(data.validity.manifestationDeadline)}
+            {data.validity.risk && (data.validity.expired ? ' · Limite vencido' : ' · Risco de vigência')}
+          </span>
+        )}
+      </div>
+      {data.items.length === 0 && !edit && <p className="text-xs text-muted">Nenhuma diligência registrada.</p>}
       {data.items.map((item) => <article key={item.id} className="space-y-2 rounded-lg border border-border p-3">
         <p className="font-semibold">{item.ordinal ? 'Diligência ' + item.ordinal : 'Diligência'} · {labels[item.status]}</p>
         <p>Destinatário: {item.recipientName}</p>
@@ -148,17 +206,49 @@ export function TaskDiligencesPanel({ taskId, version }: { taskId: string; versi
         {!edit && <div className="flex flex-wrap gap-2">{actions(item,data).map((kind) =>
           <button key={kind} className="action-secondary" type="button" onClick={() => setEdit({ id: item.id, kind })}>{labels[kind]}</button>)}</div>}
       </article>)}
-      {edit && <form className="space-y-2 rounded-lg border border-border p-3" onSubmit={write}>
-        <p className="font-bold">{labels[edit.kind]}</p>
-        {!edit.id && <>
-          <label className="block">Tipo de destinatário<select className="field" value={recipientType} onChange={(event) => setRecipientType(event.target.value)}>
+      {edit && <form className="space-y-2.5 rounded-lg border border-border bg-slate-50/50 p-3" onSubmit={write}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-bold">
+            {edit.id
+              ? labels[edit.kind]
+              : `Abrir Diligência ${activeNextOrdinal} de ${activeMax}`}
+          </p>
+          {!edit.id && activeNextStep && (
+            <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-700">
+              Prazo automático: {activeNextStep.days} {activeNextStep.unit === 'BUSINESS_DAYS' ? 'dias úteis' : 'dias corridos'}
+            </span>
+          )}
+        </div>
+        {!edit.id && activeSuspend && (
+          <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 border border-amber-200/80">
+            O prazo principal será suspenso automaticamente durante a diligência.
+          </p>
+        )}
+        {!edit.id && selectableRules.length > 1 && (
+          <label className="block text-xs font-semibold">
+            Regra de diligência
+            <select
+              className="field mt-1 text-xs"
+              value={selectedRuleSetId || chosenRule?.id || ''}
+              onChange={(event) => setSelectedRuleSetId(event.target.value)}
+            >
+              {selectableRules.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} (v{r.version}) · {r.maxDiligences}x
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {!edit.id && <div className="grid gap-2.5 sm:grid-cols-2">
+          <label className="block text-xs font-semibold">Tipo de destinatário<select className="field mt-1" value={recipientType} onChange={(event) => setRecipientType(event.target.value)}>
             <option value="EXTERNAL">Externo</option><option value="INTERNAL">Interno</option>
           </select></label>
-          {recipientType === 'INTERNAL' ? <label className="block">Destinatário<select className="field" name="recipientId" required>
+          {recipientType === 'INTERNAL' ? <label className="block text-xs font-semibold">Destinatário<select className="field mt-1" name="recipientId" required>
             <option value="">Selecione</option>{data.recipients?.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-          </select></label> : <label className="block">Nome do destinatário<input name="recipientName" className="field" required minLength={3} /></label>}
-          <label className="block">E-mail de referência<input name="recipientEmail" className="field" type="email" /></label>
-        </>}
+          </select></label> : <label className="block text-xs font-semibold">Nome do destinatário<input name="recipientName" className="field mt-1" required minLength={3} /></label>}
+          <label className="block text-xs font-semibold sm:col-span-2">E-mail de referência<input name="recipientEmail" className="field mt-1" type="email" /></label>
+        </div>}
         {edit.id && <>
           <label className="block">Referência oficial<input name="officialReference" className="field" required={['SEND','RESPOND'].includes(edit.kind)} maxLength={255} /></label>
           {data.canManage && <label className="block">Data efetiva<input type="datetime-local" className="field" name="occurredAt" /></label>}

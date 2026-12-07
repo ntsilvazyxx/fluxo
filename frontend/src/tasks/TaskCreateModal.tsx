@@ -9,7 +9,6 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { TaskProcessFields, type ProcessInput } from './TaskProcessFields.tsx';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { getRoleLabel } from '../auth/roles.ts';
 
@@ -78,7 +77,8 @@ export function TaskCreateForm({
   const [sigadocNumber, setSigadocNumber] = useState('');
   const [sigadocLink, setSigadocLink] = useState('');
   const [linksAvailable, setLinksAvailable] = useState(false);
-  const [processInput, setProcessInput] = useState<ProcessInput>();
+  const [linksOpen, setLinksOpen] = useState(false);
+  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [links, setLinks] = useState<string[]>([]);
   const [stagedFiles, setStagedFiles] = useState<StagedFile[]>([]);
   const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
@@ -286,7 +286,6 @@ export function TaskCreateForm({
         acceptanceDurationMinutes: Number(raw.acceptanceDurationMinutes),
         executionDurationMinutes: Number(raw.executionDurationMinutes),
         initialAttachmentIds: attachmentIds,
-        ...(processInput && { process: processInput }),
         ...(links.length ? { links: links.map((link) => link.trim()).filter(Boolean) } : {}),
         ...(hasSigadoc
           ? {
@@ -346,7 +345,6 @@ export function TaskCreateForm({
         </FormField>
       )}
 
-      <TaskProcessFields onChange={setProcessInput} />
       <FormField label="Título">
         <input
           aria-label="Título"
@@ -365,144 +363,13 @@ export function TaskCreateForm({
           name="description"
           required
           minLength={3}
-          rows={3}
+          rows={2}
           placeholder="Descreva com detalhes o objetivo e entregas esperadas"
           className="field"
         />
       </FormField>
 
-      {/* ======================================================== */}
-      {/* SEÇÃO COMPACTA DE VÍNCULO COM O SIGADOC                  */}
-      {/* ======================================================== */}
-      <div className="rounded-xl border border-border/80 bg-slate-50/50 p-3 space-y-2.5">
-        <label className="flex items-center gap-2 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={hasSigadoc}
-            onChange={(e) => {
-              setHasSigadoc(e.target.checked);
-              if (!e.target.checked) {
-                setSigadocNumber('');
-                setSigadocLink('');
-              }
-            }}
-            className="size-4 rounded border-border text-brand-700 focus:ring-brand-700"
-            aria-label="Vincular processo do SIGADOC"
-          />
-          <div className="flex items-center gap-1.5 text-xs font-bold text-text">
-            <Link2 size={14} className="text-brand-700" />
-            <span>Vincular processo do SIGADOC</span>
-          </div>
-        </label>
-
-        {hasSigadoc && (
-          <div className="pt-1 grid grid-cols-1 gap-2.5 sm:grid-cols-2 animate-in fade-in duration-150">
-            <FormField label="Número do processo SIGADOC">
-              <input
-                aria-label="Número do processo SIGADOC"
-                name="sigadocProcessNumber"
-                value={sigadocNumber}
-                onChange={(e) => setSigadocNumber(e.target.value)}
-                required={hasSigadoc}
-                maxLength={128}
-                placeholder="Informe o número do processo"
-                className="field text-xs"
-                disabled={busy}
-              />
-            </FormField>
-
-            <FormField label="Link do processo SIGADOC">
-              <input
-                aria-label="Link do processo SIGADOC"
-                type="url"
-                name="sigadocProcessLink"
-                value={sigadocLink}
-                onChange={(e) => setSigadocLink(e.target.value)}
-                required={hasSigadoc}
-                maxLength={2048}
-                placeholder="https://..."
-                className="field text-xs"
-                disabled={busy}
-              />
-            </FormField>
-          </div>
-        )}
-      </div>
-
-      {/* ======================================================== */}
-      {/* SEÇÃO COMPACTA E DISCRETA DE ANEXOS                       */}
-      {/* ======================================================== */}
-      <div className="space-y-2 rounded-xl border border-border/80 bg-slate-50/50 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-bold uppercase tracking-wider text-muted">
-            <Paperclip size={14} className="text-brand-700" />
-            <span>Anexos</span>
-            <span className="text-[11px] font-normal text-muted lowercase">(opcional)</span>
-          </div>
-
-          <label className="inline-flex items-center gap-1 rounded-lg border border-border bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer select-none">
-            <Plus size={13} />
-            <span>Adicionar arquivos</span>
-            <input
-              aria-label="Adicionar arquivos"
-              className="sr-only"
-              type="file"
-              multiple
-              accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"
-              onChange={selectFiles}
-              disabled={busy}
-            />
-          </label>
-        </div>
-
-        {attachmentMaxBytes && <p className="text-xs text-muted">Limite por anexo: {formatBytes(attachmentMaxBytes)}</p>}
-        {stagedFiles.length === 0 ? (
-          <p className="text-[11px] text-muted">
-            Nenhum arquivo anexado. Formatos aceitos: JPG, JPEG, PNG, WEBP, PDF, DOC e DOCX.
-          </p>
-        ) : (
-          <div className="space-y-1.5 pt-1">
-            {stagedFiles.map((staged) => (
-              <div
-                key={staged.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-white px-2.5 py-1.5 text-xs shadow-2xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <FileText size={15} className="text-brand-700 shrink-0" />
-                  <span
-                    className="font-medium text-text truncate max-w-[200px] sm:max-w-md md:max-w-lg"
-                    title={staged.originalName}
-                  >
-                    {staged.originalName}
-                  </span>
-                  <span className="text-[11px] text-muted shrink-0">
-                    ({formatBytes(staged.sizeBytes)})
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {uploadProgress[staged.id] != null && uploadProgress[staged.id] < 100 && (
-                    <span className="text-[11px] font-semibold text-brand-700">
-                      {uploadProgress[staged.id]}%
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => removeStaged(staged.id)}
-                    aria-label={`Remover ${staged.originalName}`}
-                    className="text-muted hover:text-danger transition-colors p-0.5 rounded cursor-pointer"
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2">
         <FormField label="Equipe">
           <select
             aria-label="Equipe"
@@ -536,17 +403,7 @@ export function TaskCreateForm({
           </select>
         </FormField>
 
-        {selectedAssignee?.overloaded && <p role="status" className="text-sm text-amber-800">O responsável tem {selectedAssignee.activeCount} atribuições ativas. Você pode continuar o encaminhamento.</p>}
-        {linksAvailable && <fieldset className="space-y-2 sm:col-span-2">
-          <legend className="text-sm font-semibold">Links vinculados</legend>
-          {links.map((link, index) => (
-            <div className="flex gap-2" key={index}>
-              <input className="field" aria-label={`URL ${index + 1}`} type="url" maxLength={2048} value={link} placeholder="https://exemplo.org" onChange={(event) => setLinks((current) => current.map((item, position) => index === position ? event.target.value : item))} />
-              <button className="action-secondary" type="button" onClick={() => setLinks((current) => current.filter((_, position) => position !== index))}>Remover</button>
-            </div>
-          ))}
-          <button className="action-secondary" type="button" disabled={links.length >= 50} onClick={() => setLinks((current) => [...current, ''])}>Adicionar link</button>
-        </fieldset>}
+        {selectedAssignee?.overloaded && <p role="status" className="text-sm text-amber-800 sm:col-span-2">O responsável tem {selectedAssignee.activeCount} atribuições ativas. Você pode continuar o encaminhamento.</p>}
         <FormField label="Prioridade">
           <select
             aria-label="Prioridade"
@@ -591,6 +448,196 @@ export function TaskCreateForm({
               ))}
             </select>
           </FormField>
+        </div>
+      </div>
+
+      <div className="space-y-2 pt-1">
+        <div className="rounded-xl border border-border/80 bg-slate-50/50 p-2.5 space-y-2">
+          <label className="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={hasSigadoc}
+              onChange={(e) => {
+                setHasSigadoc(e.target.checked);
+                if (!e.target.checked) {
+                  setSigadocNumber('');
+                  setSigadocLink('');
+                }
+              }}
+              className="size-4 rounded border-border text-brand-700 focus:ring-brand-700"
+              aria-label="Vincular processo do SIGADOC"
+            />
+            <span className="flex items-center gap-1.5 text-xs font-bold text-text">
+              <Link2 size={14} className="text-brand-700" />
+              Vincular processo do SIGADOC
+            </span>
+          </label>
+
+          {hasSigadoc && (
+            <div className="pt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <FormField label="Número do processo SIGADOC">
+                <input
+                  aria-label="Número do processo SIGADOC"
+                  name="sigadocProcessNumber"
+                  value={sigadocNumber}
+                  onChange={(e) => setSigadocNumber(e.target.value)}
+                  required={hasSigadoc}
+                  maxLength={128}
+                  placeholder="Informe o número do processo"
+                  className="field text-xs"
+                  disabled={busy}
+                />
+              </FormField>
+
+              <FormField label="Link do processo SIGADOC">
+                <input
+                  aria-label="Link do processo SIGADOC"
+                  type="url"
+                  name="sigadocProcessLink"
+                  value={sigadocLink}
+                  onChange={(e) => setSigadocLink(e.target.value)}
+                  required={hasSigadoc}
+                  maxLength={2048}
+                  placeholder="https://..."
+                  className="field text-xs"
+                  disabled={busy}
+                />
+              </FormField>
+            </div>
+          )}
+        </div>
+
+        {linksAvailable && (
+          <div className="rounded-xl border border-border/80 bg-slate-50/50 p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setLinksOpen((v) => !v)}
+                className="flex items-center gap-1.5 text-xs font-bold text-text cursor-pointer"
+              >
+                <Link2 size={14} className="text-brand-700" />
+                <span>Links vinculados ({links.filter((l) => l.trim()).length})</span>
+              </button>
+              <button
+                className="action-secondary py-1 px-2.5 text-xs"
+                type="button"
+                disabled={links.length >= 50}
+                onClick={() => {
+                  setLinksOpen(true);
+                  setLinks((current) => [...current, '']);
+                }}
+              >
+                Adicionar link
+              </button>
+            </div>
+            {(linksOpen || links.length > 0) && links.length > 0 && (
+              <fieldset className="space-y-1.5">
+                <legend className="sr-only">Links vinculados</legend>
+                {links.map((link, index) => (
+                  <div className="flex gap-2" key={index}>
+                    <input
+                      className="field text-xs"
+                      aria-label={`URL ${index + 1}`}
+                      type="url"
+                      maxLength={2048}
+                      value={link}
+                      placeholder="https://exemplo.org"
+                      onChange={(event) => setLinks((current) => current.map((item, position) => index === position ? event.target.value : item))}
+                    />
+                    <button
+                      className="action-secondary py-1 px-2.5 text-xs shrink-0"
+                      type="button"
+                      onClick={() => setLinks((current) => current.filter((_, position) => position !== index))}
+                    >
+                      Remover
+                    </button>
+                  </div>
+                ))}
+              </fieldset>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-xl border border-border/80 bg-slate-50/50 p-2.5 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setAttachmentsOpen((v) => !v)}
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-bold text-text cursor-pointer"
+            >
+              <Paperclip size={14} className="text-brand-700" />
+              <span>Anexos</span>
+              <span className="font-normal text-muted">(opcional)</span>
+              {stagedFiles.length > 0 && (
+                <span className="rounded-full bg-brand-100 px-1.5 py-0.5 text-[10px] font-bold text-brand-800">
+                  {stagedFiles.length}
+                </span>
+              )}
+            </button>
+
+            <label className="inline-flex items-center gap-1 rounded-lg border border-border bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer select-none">
+              <Plus size={13} />
+              <span>Adicionar arquivos</span>
+              <input
+                aria-label="Adicionar arquivos"
+                className="sr-only"
+                type="file"
+                multiple
+                accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"
+                onChange={(e) => {
+                  setAttachmentsOpen(true);
+                  selectFiles(e);
+                }}
+                disabled={busy}
+              />
+            </label>
+          </div>
+
+          {attachmentMaxBytes && <p className="text-[11px] text-muted">Limite por anexo: {formatBytes(attachmentMaxBytes)}</p>}
+          {stagedFiles.length === 0 ? (
+            <p className="text-[11px] text-muted">
+              Nenhum arquivo anexado. Formatos aceitos: JPG, JPEG, PNG, WEBP, PDF, DOC e DOCX.
+            </p>
+          ) : (attachmentsOpen || stagedFiles.length > 0) && (
+            <div className="space-y-1.5 pt-0.5">
+              {stagedFiles.map((staged) => (
+                <div
+                  key={staged.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-white px-2.5 py-1.5 text-xs shadow-2xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText size={15} className="text-brand-700 shrink-0" />
+                    <span
+                      className="font-medium text-text truncate max-w-[200px] sm:max-w-md md:max-w-lg"
+                      title={staged.originalName}
+                    >
+                      {staged.originalName}
+                    </span>
+                    <span className="text-[11px] text-muted shrink-0">
+                      ({formatBytes(staged.sizeBytes)})
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {uploadProgress[staged.id] != null && uploadProgress[staged.id] < 100 && (
+                      <span className="text-[11px] font-semibold text-brand-700">
+                        {uploadProgress[staged.id]}%
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => removeStaged(staged.id)}
+                      aria-label={`Remover ${staged.originalName}`}
+                      className="text-muted hover:text-danger transition-colors p-0.5 rounded cursor-pointer"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

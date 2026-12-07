@@ -1074,8 +1074,8 @@ export function TaskDetailModal({
               {/* Galeria de imagens */}
               <ImageGalleryPanel taskId={task.id} cycleVersion={currentCycle.version} />
 
-              {/* Painel de anexos */}
-              <TaskLinksPanel key={task.id} taskId={task.id} version={currentCycle.version} onChange={onTaskUpdated} />
+              {/* Painel de links e anexos */}
+              <TaskLinksPanel key={`links-${task.id}`} taskId={task.id} version={currentCycle.version} onChange={onTaskUpdated} />
               <TaskAttachmentsPanel
                 taskId={task.id}
                 cycle={currentCycle}
@@ -1096,13 +1096,13 @@ export function TaskDetailModal({
 
               {/* Subtarefas existentes (se houver) */}
               {Array.isArray(task.subtasks) && task.subtasks.length > 0 && (
-                <section className="rounded-xl border border-border bg-white p-4">
-                  <h3 className="text-sm font-bold text-text mb-2.5">Subtarefas associadas</h3>
-                  <div className="space-y-2">
+                <section className="rounded-xl border border-border bg-white p-3.5">
+                  <h3 className="text-sm font-bold text-text mb-2">Subtarefas associadas</h3>
+                  <div className="space-y-1.5">
                     {task.subtasks.map((st: any) => (
                       <article
                         key={st.id}
-                        className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border border-border bg-slate-50 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg border border-border bg-slate-50 text-xs"
                       >
                         <div>
                           <span className="font-bold text-brand-700">#{st.publicNumber} </span>
@@ -1115,11 +1115,20 @@ export function TaskDetailModal({
                 </section>
               )}
 
-              <TaskDiligencesPanel key={'diligences-' + task.id} taskId={task.id} version={currentCycle.version} />
-              <TaskDeliberationsPanel key={task.id} taskId={task.id} version={currentCycle.version} />
-              <TaskAdministrativeOperationsPanel key={'administrative-' + task.id} taskId={task.id} version={currentCycle.version} />
-              {/* Histórico de solicitações e prazos */}
-              <RequestHistory cycle={cycle} />
+              <TaskDiligencesPanel key={`diligences-${task.id}`} taskId={task.id} version={currentCycle.version} />
+              <TaskDeliberationsPanel key={`deliberations-${task.id}`} taskId={task.id} version={currentCycle.version} />
+              <TaskAdministrativeOperationsPanel key={`administrative-${task.id}`} taskId={task.id} version={currentCycle.version} />
+              {/* Histórico de solicitações e prazos (recolhível) */}
+              {((cycle?.requests?.length ?? 0) > 0 || (cycle?.deadlineChanges?.length ?? 0) > 0) && (
+                <details className="rounded-xl border border-border bg-white p-3.5">
+                  <summary className="cursor-pointer select-none text-xs font-bold uppercase tracking-wider text-muted">
+                    Solicitações e alterações de prazo ({(cycle?.requests?.length ?? 0) + (cycle?.deadlineChanges?.length ?? 0)})
+                  </summary>
+                  <div className="mt-2.5">
+                    <RequestHistory cycle={cycle} />
+                  </div>
+                </details>
+              )}
             </>
           )}
         </div>

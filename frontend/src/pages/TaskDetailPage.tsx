@@ -146,7 +146,7 @@ export function TaskDetailPage() {
       <TaskDiligencesPanel taskId={task.id} version={currentCycle.version} />
       <TaskDeliberationsPanel taskId={task.id} version={currentCycle.version} />
       <TaskAdministrativeOperationsPanel taskId={task.id} version={currentCycle.version} />
-      <TaskLinksPanel key={task.id} taskId={task.id} version={currentCycle.version} />
+      <TaskLinksPanel key={`links-${task.id}`} taskId={task.id} version={currentCycle.version} />
       <TaskAttachmentsPanel taskId={task.id} cycle={currentCycle} upload={upload} request={request} files={executionFiles} setFiles={setExecutionFiles} progress={executionProgress} setProgress={setExecutionProgress} uploading={executionUploading} setUploading={setExecutionUploading} own={own} policy={policy} status={currentCycle.status} load={load} />
 
       <div className="mt-6 grid gap-5 lg:grid-cols-2">

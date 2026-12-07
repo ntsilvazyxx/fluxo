@@ -7,11 +7,10 @@ type LinksState = { available: boolean; canManage: boolean; links: TaskLink[] };
 export function TaskLinksPanel({ taskId, version, onChange }: {
   taskId: string; version?: number; onChange?: () => void;
 }) {
-  const { request, user } = useAuth();
+  const { request } = useAuth();
   const [state, setState] = useState<LinksState>();
   const [url, setUrl] = useState('');
   const [editId, setEditId] = useState<string>();
-  const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const path = `/tasks/${taskId}/links`;
@@ -37,7 +36,7 @@ export function TaskLinksPanel({ taskId, version, onChange }: {
       const response = await request(linkId ? `${path}/${linkId}` : path, {
         method,
         headers: { 'idempotency-key': crypto.randomUUID(), 'content-type': 'application/json' },
-        body: JSON.stringify({ url: method === 'DELETE' ? undefined : url, reason: reason.trim() || undefined }),
+        body: JSON.stringify({ url: method === 'DELETE' ? undefined : url }),
       });
       if (!response.ok) {
         const json = await response.json();
@@ -45,7 +44,6 @@ export function TaskLinksPanel({ taskId, version, onChange }: {
       }
       setUrl('');
       setEditId(undefined);
-      setReason('');
       setState(await load());
       onChange?.();
     } catch (cause) {
@@ -68,7 +66,7 @@ export function TaskLinksPanel({ taskId, version, onChange }: {
             <a href={link.url} target="_blank" rel="noopener noreferrer" className="break-all text-sm text-brand-700 underline">{link.url}</a>
             {state.canManage && <>
               <button type="button" disabled={busy} onClick={() => { setEditId(link.id); setUrl(link.url); }} className="action-secondary">Editar</button>
-              <button type="button" disabled={busy || (user.role.code === 'ADMIN_MASTER' && reason.trim().length < 5)} onClick={() => void save('DELETE', link.id)} className="action-danger">Remover</button>
+              <button type="button" disabled={busy} onClick={() => void save('DELETE', link.id)} className="action-danger">Remover</button>
             </>}
           </li>
         ))}
@@ -76,7 +74,6 @@ export function TaskLinksPanel({ taskId, version, onChange }: {
       {state?.canManage && (
         <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void save(editId ? 'PATCH' : 'POST', editId); }}>
           <label className="block text-sm">URL<input className="field mt-1" type="url" placeholder="https://exemplo.org" required maxLength={2048} value={url} onChange={(event) => setUrl(event.target.value)} /></label>
-          {user.role.code === 'ADMIN_MASTER' && <label className="block text-sm">Justificativa administrativa<input className="field mt-1" required minLength={5} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>}
           <div className="flex gap-2">
             <button className="action-primary" disabled={busy} type="submit">{editId ? 'Salvar link' : 'Adicionar link'}</button>
             {editId && <button className="action-secondary" disabled={busy} type="button" onClick={() => { setEditId(undefined); setUrl(''); }}>Cancelar edição</button>}

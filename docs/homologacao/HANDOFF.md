@@ -432,3 +432,16 @@ Nos SDDs 08 a 10, passaram 20 testes offline focados. O agendador de diligência
 - **Auditoria pré-commit:** 0 segredos, 0 chaves privadas, 0 dumps, `.artifacts/` fora do Git, 14 migrações iniciais + 7 aditivas íntegras.
 - **Restrições preservadas:** `C:\Projetos\Fluxo` (`dfd24ba`), porta `3306` e remoto Git intocados; 5 divergências normativas e atualização retroativa preservadas.
 - **Bloqueador / próxima autorização necessária:** aguarda decisão de Nathan sobre os itens do [ACEITE-INTEGRACAO-ORIGINAL-3306.md](./ACEITE-INTEGRACAO-ORIGINAL-3306.md): (1) backup + contenção de credenciais na `3306`, (2) restauração S07 de `trg_audit_events_append_only_update` em `seaf_gestao_functional` (Opção A loopback controlado vs Opção B TLS prévio) e (3) integração Git com tag de salvaguarda + promoção dos 7 SQLs para `C:\Projetos\Fluxo\backend\prisma\migrations\`. Prazo-alvo 08/12/2026.
+
+### Desacoplamento das Diligências, Extinção da Modalidade da Tarefa e Otimização Visual (HML) — 07/12/2026
+
+- **Sincronização `e4a9903` no `C:\Projetos\Fluxo-HML` (`homologacao`):**
+  - `AdvancedColorPicker.tsx` com largura responsiva `w-[min(270px,calc(100vw-1rem))]` e `max-h-[calc(100vh-1rem)]`.
+  - `task-ui.tsx` com Paleta Personalizada renderizada via `createPortal(..., document.body)` (`z-[70]`) e clamp de viewport, além de compactação visual do cartão Kanban.
+  - `TaskDetailModal.tsx` e `TaskDetailPage.tsx` com chaves únicas nos painéis (`links-${task.id}`, `deliberations-${task.id}`), eliminação da duplicação de `Links vinculados`, e remoção do campo extra `Justificativa administrativa` em `TaskLinksPanel.tsx`.
+- **Extinção funcional da modalidade da tarefa & Diligências Universais:**
+  - Removidos `TaskProcessFields` e `processInput` do `TaskCreateModal.tsx` e do `createTaskSchema` / `task.service.js`, tornando a criação de tarefas genérica e direta em grid de 2 colunas no desktop e 1 no mobile, com SIGADOC, Links vinculados e Anexos recolhíveis/compactos.
+  - `diligence.routes.js`, `diligence.policy.js`, `task-administrative-indicators.js`, `outbox.scheduler.js` e `TaskDiligencesPanel.tsx` atualizados para diligências universais em qualquer tarefa `IN_PROGRESS` (com ou sem SIGADOC/processo administrativo), preservando RBAC (`ADMIN_MASTER` bloqueado), isolamento por equipe e extensões líquidas sem dupla contagem com licenças/devoluções (`netSuspensionMilliseconds`).
+- **Migração #22 (`S07`, preparada e NÃO aplicada na `3307`):**
+  - SQL em `backend/prisma/hml-candidates/20261207150000_universal_diligence_rule_sets/migration.sql` + manifesto/executor `scripts/hml-migration-m22-diligences.mjs` (`M22-3307-1.0.0`) + [ACEITE-M22-DILIGENCIAS-S07.md](./ACEITE-M22-DILIGENCIAS-S07.md).
+  - Aguarda confirmação formal de Nathan para aplicar na `3307` (`seaf_gestao_hml_test` -> `seaf_gestao_hml`), rodar a suíte integrada completa e capturar evidências visuais ANTES/DEPOIS.

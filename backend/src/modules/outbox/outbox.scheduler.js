@@ -17,12 +17,16 @@ export const createReminderScheduler = ({ prisma }) => {
       select: {
         id: true, taskId: true, cycleId: true, ordinal: true, dueAt: true, status: true,
         ruleVersion: { select: { timeoutPolicy: true, steps: { select: { id: true } } } },
+        ...(prisma.diligenceRuleSet ? {
+          diligenceRuleSet: { select: { timeoutPolicy: true, maxDiligences: true, steps: { select: { id: true } } } },
+        } : {}),
       },
     });
     const created = [];
     for (const item of items) {
       if (!item.dueAt || item.dueAt >= now) continue;
-      const last = item.ordinal === item.ruleVersion?.steps?.length;
+      const totalSteps = item.diligenceRuleSet?.maxDiligences ?? item.ruleVersion?.steps?.length ?? 3;
+      const last = item.ordinal === totalSteps;
       const eventType = last ? 'DILIGENCE_LAST_OVERDUE' : 'DILIGENCE_INTERMEDIATE_OVERDUE';
       const dedupeKey = `diligence-reminder:${item.id}:${eventType}:${item.status}:${item.dueAt.toISOString().slice(0, 13)}`;
       if (await prisma.outboxEvent.findUnique({ where: { dedupeKey } })) continue;

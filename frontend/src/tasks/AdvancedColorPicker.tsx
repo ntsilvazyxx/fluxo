@@ -143,7 +143,7 @@ export function AdvancedColorPicker({
       ref={containerRef}
       role="dialog"
       aria-label="Paleta avançada de cores"
-      className="w-[270px] select-none rounded-xl border border-border bg-white p-3 text-left shadow-2xl transition"
+      className="w-[min(270px,calc(100vw-1rem))] max-h-[calc(100vh-1rem)] overflow-y-auto select-none rounded-xl border border-border bg-white p-3 text-left shadow-2xl transition"
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();

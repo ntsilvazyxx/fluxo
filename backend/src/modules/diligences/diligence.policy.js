@@ -24,3 +24,40 @@ export function nextDiligenceStep(steps, sentCount, hasOpen) {
   if (!step?.days) throw accessConflict('A tarefa atingiu o limite configurado de diligências.');
   return step;
 }
+
+/**
+ * Calcula os milissegundos líquidos de [startAt, endAt] que NÃO se sobrepõem
+ * a outros intervalos de suspensão já vigentes no mesmo ciclo, evitando
+ * contagem dupla quando há afastamento ou devolução simultânea.
+ */
+export function netSuspensionMilliseconds(startAt, endAt, otherIntervals = []) {
+  const start = startAt.getTime();
+  const end = endAt.getTime();
+  if (end <= start) return 0;
+
+  const overlaps = otherIntervals
+    .map((item) => [
+      Math.max(start, item.startAt.getTime()),
+      Math.min(end, item.endAt ? item.endAt.getTime() : end),
+    ])
+    .filter(([s, e]) => e > s)
+    .sort((a, b) => a[0] - b[0]);
+
+  let covered = 0;
+  let curStart = null;
+  let curEnd = null;
+  for (const [s, e] of overlaps) {
+    if (curStart === null) {
+      curStart = s;
+      curEnd = e;
+    } else if (s <= curEnd) {
+      curEnd = Math.max(curEnd, e);
+    } else {
+      covered += curEnd - curStart;
+      curStart = s;
+      curEnd = e;
+    }
+  }
+  if (curStart !== null) covered += curEnd - curStart;
+  return Math.max(0, end - start - covered);
+}

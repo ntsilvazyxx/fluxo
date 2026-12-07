@@ -343,6 +343,7 @@ model TaskCycle {
   deliberations TaskDeliberation[]
   id                        String           @id @db.Char(36)
   taskId                    String           @db.Char(36)
+  diligenceRuleSetId        String?          @db.Char(36)
   cycleNumber               Int              @db.UnsignedInt
   title                     String           @db.VarChar(255)
   description               String           @db.Text
@@ -361,6 +362,7 @@ model TaskCycle {
   createdAt                 DateTime         @default(now()) @db.DateTime(3)
   updatedAt                 DateTime         @updatedAt @db.DateTime(3)
   task                      Task             @relation("TaskCycles", fields: [taskId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  diligenceRuleSet          DiligenceRuleSet? @relation(fields: [diligenceRuleSetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   currentForTask            Task?            @relation("TaskCurrentCycle")
   subtasks                  Task[]           @relation("CycleSubtasks")
   assignments               TaskAssignment[]
@@ -662,11 +664,45 @@ model TaskProcessBinding {
   @@map("task_process_bindings")
 }
 
+model DiligenceRuleSet {
+  id                String              @id @db.Char(36)
+  code              String              @db.VarChar(64)
+  name              String              @db.VarChar(160)
+  version           Int                 @default(1) @db.UnsignedInt
+  status            String              @default("APPROVED") @db.VarChar(24)
+  isDefault         Boolean             @default(false)
+  fictional         Boolean             @default(false)
+  maxDiligences     Int                 @db.UnsignedInt
+  suspendOnDispatch Boolean             @default(true)
+  timeoutPolicy     String              @default("RESUME_ON_CLOSE") @db.VarChar(24)
+  effectiveFrom     DateTime            @default(now()) @db.DateTime(3)
+  createdAt         DateTime            @default(now()) @db.DateTime(3)
+  steps             DiligenceRuleStep[]
+  cycles            TaskCycle[]
+  diligences        TaskDiligence[]
+
+  @@unique([code, version])
+  @@map("diligence_rule_sets")
+}
+
+model DiligenceRuleStep {
+  id        String           @id @db.Char(36)
+  ruleSetId String           @db.Char(36)
+  position  Int              @db.UnsignedInt
+  days      Int              @db.UnsignedInt
+  unit      String           @db.VarChar(24)
+  ruleSet   DiligenceRuleSet @relation(fields: [ruleSetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([ruleSetId, position])
+  @@map("diligence_rule_steps")
+}
+
 model TaskDiligence {
   id String @id @db.Char(36)
   taskId String @db.Char(36)
   cycleId String @db.Char(36)
-  ruleVersionId String @db.Char(36)
+  ruleVersionId String? @db.Char(36)
+  diligenceRuleSetId String? @db.Char(36)
   createdById String @db.Char(36)
   recipientId String? @db.Char(36)
   recipientName String @db.VarChar(160)
@@ -685,12 +721,13 @@ model TaskDiligence {
   createdAt DateTime @default(now()) @db.DateTime(3)
   task Task @relation(fields: [taskId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   cycle TaskCycle @relation(fields: [cycleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  ruleVersion AdministrativeRuleVersion @relation(fields: [ruleVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ruleVersion AdministrativeRuleVersion? @relation(fields: [ruleVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  diligenceRuleSet DiligenceRuleSet? @relation(fields: [diligenceRuleSetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   createdBy User @relation("DiligenceAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   recipient User? @relation("DiligenceRecipient", fields: [recipientId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   events TaskDiligenceEvent[]
 
-  @@unique([taskId, ordinal])
+  @@unique([cycleId, ordinal])
   @@map("task_diligences")
 }
 
