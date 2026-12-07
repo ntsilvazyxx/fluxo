@@ -301,3 +301,15 @@ O navegador usou a API real nas capturas. A primeira captura de notificação pa
 | `03-cenario-final.json` | `25c33ca10853996e06844bc4b075d4da719e4998bdeceaca18093e63a588eae4` |
 
 A verificação final de apresentação passou em 263 testes de frontend. Build aprovado. ESLint registrou zero erros e sete avisos. O teste focado de isolamento passou em quatro casos. Os testes conectados do Bloco 01 permanecem aprovados segundo a campanha registrada acima. Os três SDDs do bloco ficam concluídos.
+
+## Interrupção Controlada e Transferência M22 — 07/12/2026
+
+- **Status geral:** **HOMOLOGAÇÃO CONECTADA NÃO CONCLUÍDA** (interrupção controlada para transferência de máquina).
+- **Branch / Ambiente:** `homologacao` em `C:\Projetos\Fluxo-HML` (instância MariaDB `127.0.0.1:3307`, `C:\Projetos\Fluxo` e `3306` intocados).
+- **Migrações:** `seaf_gestao_hml_test` em **22 migrações** (`cfe1a6ac05d1fd977b0d592741b08c6dd5e8a1b968a4f624b5a93f515f07e118`, 62 tabelas, 38 triggers, 0 órfãos, `seaf_hml_ddl_test` bloqueada); `seaf_gestao_hml` mantido em **21 migrações** (60 tabelas, 38 triggers).
+- **Suítes de integração conectada (`seaf_gestao_hml_test`):**
+  - Aprovadas (7): `attachments.test.js` (8/8), `auth-authorization.test.js` (9/9), `auth-stabilization.test.js` (9/9), `kanban.test.js` (6/6), `mysql-integrity.test.js` (6/6), `phase4.test.js` (8/8), `phase5.test.js` (10/10).
+  - Reprovada (1): `bloco02-sdd04-10.test.js` (HTTP `500` vs `201` em `POST /api/v1/tasks/:taskId/diligences`, linhas 210 e 387).
+  - Interrompida (1): `phase6.test.js`.
+  - Não executadas (5): `phase7.test.js`, `phase8.test.js`, `phase9.test.js`, `running-clock.test.js`, `tasks.test.js`.
+- **Pendências S07 e próximas etapas:** corrigir o HTTP `500` em `POST /tasks/:taskId/diligences`, concluir 14/14 suítes conectadas no banco de testes, formalizar o aceite separado para `seaf_gestao_hml`, aplicar M22 no principal e executar a validação visual comparativa em Chrome.

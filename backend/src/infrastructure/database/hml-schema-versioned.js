@@ -4,9 +4,11 @@ import { HML_DATABASE, HML_TEST_DATABASE, hmlError, verifyHmlIdentity } from '..
 import { hmlStructureDigest, validateHmlSchema as validateBaseline } from './hml-schema.js';
 import { appliedPrefix, isHash, loadIncrementalPlan, version as manifestVersion } from '../../../../scripts/hml-incremental-plan.mjs';
 import { loadBlock02Plan } from '../../../../scripts/hml-block02-plan.mjs';
+import { loadM22Plan } from '../../../../scripts/hml-migration-m22-diligences.mjs';
 
 const artifacts = new URL('../../../../.artifacts/', import.meta.url);
 const BLOCK02_VERSION = 'BLOCO02-20261204';
+const M22_VERSION = 'M22-20261207';
 
 export function resolveApprovedPlanForVersion(version) {
   const b1 = loadIncrementalPlan();
@@ -17,6 +19,17 @@ export function resolveApprovedPlanForVersion(version) {
       files: [...b1.files, ...b2.files],
       baseline: b2.baseline,
       manifestSha256: b2.manifestSha256,
+    };
+  }
+  if (version === M22_VERSION) {
+    const m22 = loadM22Plan();
+    return {
+      files: [
+        ...m22.baselineMigrations,
+        { ...m22.migration, sha256: m22.sqlSha256 },
+      ],
+      baseline: { migrations: m22.baselineMigrations.length },
+      manifestSha256: m22.manifestSha256,
     };
   }
   return null;

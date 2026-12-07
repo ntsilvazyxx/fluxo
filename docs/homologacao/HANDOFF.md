@@ -445,3 +445,33 @@ Nos SDDs 08 a 10, passaram 20 testes offline focados. O agendador de diligência
 - **Migração #22 (`S07`, preparada e NÃO aplicada na `3307`):**
   - SQL em `backend/prisma/hml-candidates/20261207150000_universal_diligence_rule_sets/migration.sql` + manifesto/executor `scripts/hml-migration-m22-diligences.mjs` (`M22-3307-1.0.0`) + [ACEITE-M22-DILIGENCIAS-S07.md](./ACEITE-M22-DILIGENCIAS-S07.md).
   - Aguarda confirmação formal de Nathan para aplicar na `3307` (`seaf_gestao_hml_test` -> `seaf_gestao_hml`), rodar a suíte integrada completa e capturar evidências visuais ANTES/DEPOIS.
+- **Bloqueio S07 antes de DDL em `seaf_gestao_hml_test` (07/12/2026):** execução interrompida preventivamente sem DDL em `3307` devido à ausência de credencial/desbloqueio da conta `seaf_hml_ddl_test` (proibido uso de `root`), ausência de privilégio `TRIGGER` na conta runtime para gerar as duas exportações integrais com os 38 triggers, e `scripts/hml-migration-trust.json` com chaves Ed25519 `null` (`APROVACAO_PENDENTE`). Detalhes em [ACEITE-M22-DILIGENCIAS-S07.md](./ACEITE-M22-DILIGENCIAS-S07.md).
+- **Resolução S07 para Migração #22 (`M22-3307-1.0.1`, 07/12/2026):** executor revisado para reutilizar integralmente o modelo homologado `B-1.2.1` (`reviewM22Approval` + senha via `stdin` JSON, eliminando a exigência acidental de Ed25519 em `hml-migration-trust.json`), qualificado para todas as 9 instruções SQL (`CREATE TABLE`, `ALTER TABLE`, `DROP INDEX`, `ADD UNIQUE INDEX`, `ADD CONSTRAINT`, `INSERT INTO`), com `4/4` testes aprovados em `hml-migration-m22.test.mjs`, `eslint` e `git diff --check` limpos. Aguarda aceite formal `M22-TESTE-20261207-R1` e execução pelo DBA do backup integral (2 exportações com 38 triggers) + desbloqueio temporário de `seaf_hml_ddl_test@127.0.0.1`.
+
+### Interrupção Controlada e Transferência M22 — 07/12/2026
+
+> **ESTADO DA HOMOLOGAÇÃO CONECTADA:** **NÃO CONCLUÍDA.** Trabalho interrompido de forma controlada para continuidade em outra máquina.
+
+- **Branch / HEAD base antes do commit de transferência:** `homologacao` (base local `9e40318`, origem remota anterior `e7ca431`).
+- **Alterações implementadas e parcialmente validadas:**
+  - Sincronização `e4a9903` (Paleta Personalizada via Portal em `task-ui.tsx`, largura responsiva em `AdvancedColorPicker.tsx`, correção de chaves duplicadas em `TaskDetailModal.tsx` e `TaskDetailPage.tsx`, remoção de campo extra em `TaskLinksPanel.tsx`).
+  - Extinção funcional da modalidade da tarefa (`TaskCreateModal.tsx`, `task.schemas.js`, `task.service.js`) e compactação visual de cartões Kanban, criação e detalhamento.
+  - Diligências universais e parametrização de prazos `7 / 5 / 3` dias úteis em `diligence_rule_sets` / `diligence_rule_steps` (`diligence.routes.js`, `diligence.policy.js`, `task-administrative-indicators.js`, `outbox.scheduler.js`, `TaskDiligencesPanel.tsx`).
+  - Migração #22 (`20261207150000_universal_diligence_rule_sets`, SQL SHA-256 `b16fd983f9f3825f98df773041eb86e1b06a89fe2a6cfccb0ba971fab06610d0`) + Manifesto (`ff0f2e45a03181f1ef01af96b5360cf7a8787f2523f7d8274ade2b7e3799057b`) + Executor `M22-3307-1.0.3` (`297c0091a6791446bd085db78c8c356857d26501277505727070a9954798270e`) + `hml-schema-versioned.js` + `hml-migration-m22.test.mjs` (`4/4` offline) + `universal-diligences.test.js` (`5/5` offline).
+- **Estado dos bancos (`127.0.0.1:3307`, TLS 1.3, `0` transações abertas):**
+  - `seaf_gestao_hml_test`: **22 migrações concluídas**, `62` tabelas, `38` triggers, `0` órfãos, auditoria append-only `SQLSTATE 45000` comprovada, `seaf_hml_ddl_test@127.0.0.1` revogada e em `ACCOUNT LOCK`.
+  - `seaf_gestao_hml`: **21 migrações** (`60` tabelas, `38` triggers) — **Migração #22 ainda NÃO aplicada**.
+  - Exportações integrais salvas em `C:\Projetos\Fluxo-Transferencia-M22\`:
+    - `seaf_gestao_hml.sql`: `502.663` bytes, SHA-256 `86fefb49ca1d5a916323875603f42caabae6fc9d458a4d98efa242e30982cc5e` (`21` migrações, `60` tabelas, `38` triggers).
+    - `seaf_gestao_hml_test.sql`: `11.806.586` bytes, SHA-256 `654964e6e34ed9a67c25d460cfc71ee02aab6f28aa7c85e6c6a3ee2b1ee9998f` (`22` migrações, `62` tabelas, `38` triggers).
+- **Estado das 14 suítes de integração conectada em `seaf_gestao_hml_test`:**
+  - **Aprovadas (7):** `attachments.test.js` (8/8), `auth-authorization.test.js` (9/9), `auth-stabilization.test.js` (9/9), `kanban.test.js` (6/6), `mysql-integrity.test.js` (6/6), `phase4.test.js` (8/8), `phase5.test.js` (10/10).
+  - **Reprovada (1):** `bloco02-sdd04-10.test.js` — erro HTTP `500` (esperado `201`) nas linhas `210` e `387` em `POST /api/v1/tasks/:taskId/diligences` (provável falha interna na rota ao criar rascunho de diligência após o desacoplamento/Migração #22).
+  - **Interrompida (1):** `phase6.test.js`.
+  - **Não executadas (5):** `phase7.test.js`, `phase8.test.js`, `phase9.test.js`, `running-clock.test.js`, `tasks.test.js`.
+- **Estado dos serviços:** MariaDB `3307`, backend `:3011` e frontend `:5174` ativos neste computador; `C:\Projetos\Fluxo` e MariaDB `3306` intocados.
+- **Próxima ação exata na outra máquina:**
+  1. Restaurar `seaf_gestao_hml.sql` e `seaf_gestao_hml_test.sql` + artefatos externos (`ca.pem`, `server.pem`, `server.key`, `.env`, `storage`).
+  2. Investigar e corrigir o HTTP `500` em `POST /api/v1/tasks/:taskId/diligences` (`bloco02-sdd04-10.test.js` linhas `210` e `387`) e adicionar teste conectado dedicado às diligências universais.
+  3. Reexecutar todas as **14 suítes de integração conectada** em `seaf_gestao_hml_test`.
+  4. Após 14/14 aprovadas, formalizar o aceite S07 separado para `seaf_gestao_hml`, aplicar a Migração #22 no principal, reiniciar `:3011`/`:5174` e concluir a homologação visual em Chrome (`1440×900`, `1366×768`, `768×1024`, `390×844`).

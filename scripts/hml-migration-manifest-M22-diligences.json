@@ -7,7 +7,7 @@
   },
   "migration": {
     "name": "20261207150000_universal_diligence_rule_sets",
-    "sha256": "4abf5ec536071efcc9bfa22d845208f32df6ae0547c55c600f4bcad05afb6d4d",
+    "sha256": "b16fd983f9f3825f98df773041eb86e1b06a89fe2a6cfccb0ba971fab06610d0",
     "createTables": [
       "diligence_rule_sets",
       "diligence_rule_steps"

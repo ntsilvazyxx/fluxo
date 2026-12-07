@@ -37,6 +37,7 @@ ALTER TABLE `task_cycles`
 ALTER TABLE `task_diligences`
   MODIFY COLUMN `ruleVersionId` CHAR(36) NULL,
   ADD COLUMN `diligenceRuleSetId` CHAR(36) NULL,
+  ADD INDEX `task_diligences_taskId_idx`(`taskId`),
   DROP INDEX `task_diligences_taskId_ordinal_key`,
   ADD UNIQUE INDEX `task_diligences_cycleId_ordinal_key`(`cycleId`, `ordinal`);
 

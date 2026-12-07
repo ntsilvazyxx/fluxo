@@ -728,6 +728,7 @@ model TaskDiligence {
   events TaskDiligenceEvent[]
 
   @@unique([cycleId, ordinal])
+  @@index([taskId])
   @@map("task_diligences")
 }
 
