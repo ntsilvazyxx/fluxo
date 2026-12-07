@@ -26,14 +26,19 @@ export const createReminderScheduler = ({ prisma }) => {
       const eventType = last ? 'DILIGENCE_LAST_OVERDUE' : 'DILIGENCE_INTERMEDIATE_OVERDUE';
       const dedupeKey = `diligence-reminder:${item.id}:${eventType}:${item.status}:${item.dueAt.toISOString().slice(0, 13)}`;
       if (await prisma.outboxEvent.findUnique({ where: { dedupeKey } })) continue;
-      await prisma.outboxEvent.create({
-        data: {
-          id: randomUUID(), eventType,
-          payloadJson: { taskId: item.taskId, cycleId: item.cycleId, diligenceId: item.id,
-            ordinal: item.ordinal, dueAt: item.dueAt, last },
-          dedupeKey,
-        },
-      });
+      try {
+        await prisma.outboxEvent.create({
+          data: {
+            id: randomUUID(), eventType,
+            payloadJson: { taskId: item.taskId, cycleId: item.cycleId, diligenceId: item.id,
+              ordinal: item.ordinal, dueAt: item.dueAt, last },
+            dedupeKey,
+          },
+        });
+      } catch (error) {
+        if (error.code !== 'P2002' || !await prisma.outboxEvent.findUnique({ where: { dedupeKey } })) throw error;
+        continue;
+      }
       created.push({ diligenceId: item.id, eventType });
     }
     return created;

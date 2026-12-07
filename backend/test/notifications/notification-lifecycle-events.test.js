@@ -119,6 +119,39 @@ describe('Validação dos eventos de ciclo de vida e notificações', () => {
     send: async () => ({ status: 'SENT', sentAt: new Date() }),
   };
 
+  it('entrega avisos internos de diligências vencidas e descarta eventos obsoletos', async () => {
+    const prisma = makePrismaMock();
+    const dueAt = new Date('2026-01-01T13:00:00Z');
+    const record = {
+      taskId: 'task-1', cycleId: 'cycle-1', dueAt, status: 'SENT',
+      task: { deletedAt: null, currentCycleId: 'cycle-1', teamId: 'team-1',
+        currentCycle: { assignments: [{ userId: 'tech-1' }] } },
+    };
+    prisma.taskDiligence = { findUnique: async () => record };
+    prisma.teamManager = { findMany: async ({ where }) => {
+      assert.equal(where.teamId, 'team-1');
+      assert.equal(where.endedAt, null);
+      return [{ userId: 'manager-1' }, { userId: 'manager-1' }];
+    } };
+    const service = createOutboxService({ emailSender: { send: async () => assert.fail('Aviso deve ser interno') } });
+    const payloadJson = { taskId: 'task-1', diligenceId: 'diligence-1', dueAt: dueAt.toISOString() };
+    for (const [id, eventType] of [['intermediate', 'DILIGENCE_INTERMEDIATE_OVERDUE'], ['last', 'DILIGENCE_LAST_OVERDUE']]) {
+      const event = { id, eventType, payloadJson };
+      await service.processEvent(prisma, event);
+      await service.processEvent(prisma, event);
+      record.status = 'CLOSED_UNMET';
+      await service.processEvent(prisma, { ...event, id: id + '-stale' });
+      record.status = 'SENT';
+      await service.processEvent(prisma, { ...event, id: id + '-rescheduled',
+        payloadJson: { ...payloadJson, dueAt: '2026-01-01T12:00:00Z' } });
+    }
+    const notes = prisma._getNotifications();
+    assert.equal(notes.length, 4);
+    assert.deepEqual(notes.filter(({ type }) => type === 'DILIGENCE_LAST_OVERDUE')
+      .map(({ userId }) => userId).sort(), ['manager-1', 'tech-1']);
+    assert.ok(notes.every(({ entityId }) => entityId === 'task-1'));
+  });
+
   it('1. TASK_ASSIGNED: notifica o técnico atribuído', async () => {
     const prisma = makePrismaMock();
     const service = createOutboxService({ emailSender: dummyEmailSender });

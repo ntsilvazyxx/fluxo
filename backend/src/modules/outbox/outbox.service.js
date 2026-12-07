@@ -18,6 +18,8 @@ const DILIGENCE_EVENTS = {
   DILIGENCE_CLOSE_MET: 'Diligência encerrada com atendimento',
   DILIGENCE_CLOSE_UNMET: 'Diligência encerrada sem atendimento',
   DILIGENCE_CANCEL: 'Diligência cancelada',
+  DILIGENCE_INTERMEDIATE_OVERDUE: 'Diligência intermediária vencida',
+  DILIGENCE_LAST_OVERDUE: 'Última diligência vencida',
 };
 const INTERNAL_EVENTS = { ...DELIBERATION_EVENTS, ...DILIGENCE_EVENTS };
 
@@ -74,12 +76,17 @@ export const createOutboxService = ({ emailSender, config = env }) => {
     if (Object.hasOwn(DILIGENCE_EVENTS, eventType)) {
       const diligence = await tx.taskDiligence.findUnique({
         where: { id: payload.diligenceId },
-        select: { taskId: true, cycleId: true, task: { select: {
+        select: { taskId: true, cycleId: true, status: true, dueAt: true, task: { select: {
           deletedAt: true, currentCycleId: true, teamId: true,
           currentCycle: { select: { assignments: { where: { endedAt: null }, select: { userId: true } } } },
         } } },
       });
       if (!diligence || diligence.taskId !== payload.taskId || diligence.task.deletedAt) return [];
+      if (eventType.endsWith('_OVERDUE') &&
+        (diligence.cycleId !== diligence.task.currentCycleId ||
+          !['SENT', 'WAITING_RESPONSE', 'RESPONSE_RECORDED'].includes(diligence.status) ||
+          !diligence.dueAt || diligence.dueAt >= new Date() ||
+          diligence.dueAt.getTime() !== new Date(payload.dueAt).getTime())) return [];
       const managers = await tx.teamManager.findMany({
         where: { teamId: diligence.task.teamId, endedAt: null, user: { isActive: true, deletedAt: null, role: { code: 'MANAGER' } } },
         select: { userId: true },

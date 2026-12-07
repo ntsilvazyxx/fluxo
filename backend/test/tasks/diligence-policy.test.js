@@ -15,6 +15,9 @@ test('sequência suporta qualquer quantidade e não libera a posição já consu
     assert.throws(() => nextDiligenceStep(sequence, size, false), { status: 409 });
   }
   assert.throws(() => nextDiligenceStep(steps, 0, true), { status: 409 });
+  const alternative = [{ position: 1, days: 2, unit: 'CALENDAR_DAYS' }];
+  assert.equal(nextDiligenceStep(alternative, 0, false), alternative[0]);
+  assert.throws(() => nextDiligenceStep(alternative, 1, false), { status: 409 });
 });
 
 test('envio, recebimento, resposta antecipada e encerramento possuem transições distintas', () => {

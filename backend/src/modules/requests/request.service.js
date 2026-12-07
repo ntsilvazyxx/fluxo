@@ -6,6 +6,7 @@ import { requireExpectedVersion } from '../tasks/task.policy.js';
 import { createDeadlineService } from '../deadline/deadline.service.js';
 import { createChatLockService } from '../chat/chat-lock.service.js';
 import { addAdministrativeDays } from '../deadline/administrative-clock.js';
+import { processBindingsAvailable } from '../process-catalog/task-process.js';
 
 const missing = () => new AppError(404, 'REQUEST_NOT_FOUND', 'Solicitação não encontrada.');
 const conflict = (code, message) => new AppError(409, code, message);
@@ -70,8 +71,8 @@ export const createRequestService = ({ prisma, chatLockService = createChatLockS
       if (cycle.status !== 'IN_PROGRESS' || !assignment || assignment.userId !== request.auth.userId || !assignment.acceptedAt) throw conflict('REQUEST_NOT_ALLOWED', 'Somente o responsável atual de uma tarefa em andamento pode solicitar.');
       if (cycle.requests.length) throw conflict('PENDING_REQUEST_EXISTS', 'Já existe solicitação pendente para esta atribuição.');
       if (input.type === 'EXTENSION' && (!cycle.executionDeadlineAt || input.proposedDeadlineAt <= cycle.executionDeadlineAt)) throw new AppError(422, 'INVALID_PROPOSED_DEADLINE', 'O prazo proposto deve ser posterior ao prazo atual.');
-      if (input.type === 'EXTENSION') {
-        const binding = await tx.taskProcessBinding?.findUnique({
+      if (input.type === 'EXTENSION' && tx.taskProcessBinding && await processBindingsAvailable(tx)) {
+        const binding = await tx.taskProcessBinding.findUnique({
           where: { taskId },
           include: { ruleVersion: true, calendarVersion: { include: { calendar: true, schedules: true, exceptions: true } } },
         });

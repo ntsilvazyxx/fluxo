@@ -47,3 +47,22 @@ test('suspensões sobrepostas são unificadas e uma causa ativa impede a retomad
   assert.equal(overlapping.remaining, 11);
   assert.equal(overlapping.suspended, true);
 });
+
+test('retoma após o último impedimento com o mesmo saldo da união dos períodos', () => {
+  const values = { start: date('2026-12-07'), days: 15, version, unit, observedAt: date('2026-12-18') };
+  const suspensions = [
+    { startAt: date('2026-12-11'), endAt: date('2026-12-16') },
+    { startAt: date('2026-12-14'), endAt: date('2026-12-18') },
+    { startAt: date('2026-12-17'), endAt: date('2026-12-18') },
+  ];
+  const result = administrativeBalance({ ...values, suspensions });
+  assert.deepEqual(result, administrativeBalance({
+    ...values, suspensions: [{ startAt: suspensions[0].startAt, endAt: values.observedAt }],
+  }));
+  assert.equal(result.remaining, 11);
+  assert.equal(result.suspended, false);
+  assert.equal(iso(result.projectedDeadline), '2027-01-04');
+  const nextDay = administrativeBalance({ ...values, suspensions, observedAt: date('2026-12-21') });
+  assert.equal(nextDay.remaining, 10);
+  assert.deepEqual(nextDay.projectedDeadline, result.projectedDeadline);
+});

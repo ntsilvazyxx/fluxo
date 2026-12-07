@@ -10,11 +10,12 @@ function setup() {
   const events = [];
   const fileLinks = [];
   const outbox = [];
+  const audit = [];
   const cycle = { id: 'cycle', version: 2, status: 'IN_PROGRESS', closedAt: null, assignments: [{ userId: 'tech' }], executionDeadlineAt: date };
   const tx = {
     $queryRaw: async () => [{ count: 3 }],
     idempotencyKey: { create: async () => {}, update: async () => {} },
-    task: { findFirst: async () => task },
+    task: { findFirst: async ({ where }) => where.id === task.id ? task : null },
     taskCycle: { findUniqueOrThrow: async () => cycle },
     user: { findFirst: async ({ where }) => ['manager', 'secretary'].includes(where.id) ? { id: where.id } : null },
     taskDeliberation: {
@@ -27,7 +28,7 @@ function setup() {
       create: async ({ data }) => { events.push(data); },
     },
     taskDeliberationAttachment: { createMany: async ({ data }) => { fileLinks.push(...data); } },
-    auditEvent: { create: async () => {} },
+    auditEvent: { create: async ({ data }) => { audit.push(data); } },
     outboxEvent: { create: async ({ data }) => { outbox.push(data); } },
   };
   const service = createDeliberationService({ $transaction: async (fn) => fn(tx) }, {
@@ -37,7 +38,7 @@ function setup() {
   const action = (kind, req, params, input) => service.write(req, { taskId: task.id, ...params }, {
     expectedVersion: 2, reason: 'Fundamentação fictícia', stagedIds: [], ...input,
   }, kind, 'registro-' + kind);
-  return { cycle, records, events, outbox, fileLinks, action, actor };
+  return { cycle, records, events, outbox, fileLinks, audit, action, actor };
 }
 
 test('encaminha com anexo, complementa e decide com eventos append-only e sem editar ciclo ou prazo', async () => {
@@ -59,8 +60,28 @@ test('encaminha com anexo, complementa e decide com eventos append-only e sem ed
     ['REQUESTED',1], ['NEEDS_COMPLEMENT',2], ['RESUBMITTED',3], ['APPROVED',4],
   ]);
   assert.deepEqual(state.fileLinks, [{ eventId: state.events[0].id, attachmentId: 'attachment' }]);
+  assert.deepEqual(state.audit.map(({ action }) => action), [
+    'DELIBERATION_REQUESTED', 'DELIBERATION_NEEDS_COMPLEMENT', 'DELIBERATION_RESUBMITTED', 'DELIBERATION_APPROVED',
+  ]);
   assert.equal(new Set(state.outbox.map(({ dedupeKey }) => dedupeKey)).size, 4);
   assert.equal(state.cycle.status, 'IN_PROGRESS');
   assert.equal(state.cycle.executionDeadlineAt, date);
   assert.equal(state.cycle.version, 2);
+});
+
+test('registra indeferimento fundamentado sem expor uma tarefa fora do escopo', async () => {
+  const state = setup();
+  const tech = state.actor('tech', 'TECHNICIAN');
+  const manager = state.actor('manager', 'MANAGER');
+  const input = { authorityId: 'manager', description: 'Descrição sintética' };
+  await assert.rejects(state.action('request', tech, { taskId: 'other-team-task' }, input), { status: 404 });
+  assert.equal(state.audit.length, 0);
+  const { body: { id } } = await state.action('request', tech, {}, input);
+  const reason = 'Motivo sintético de indeferimento.';
+  const result = await state.action('decide', manager, { id }, { decision: 'DENIED', reason });
+  assert.equal(result.body.status, 'DENIED');
+  assert.equal(state.events.at(-1).reason, reason);
+  assert.equal(state.audit.at(-1).action, 'DELIBERATION_DENIED');
+  assert.equal(state.audit.at(-1).afterJson.eventId, result.body.eventId);
+  assert.equal(state.outbox.at(-1).payloadJson.recipientId, 'tech');
 });

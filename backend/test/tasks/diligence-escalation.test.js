@@ -40,3 +40,28 @@ test('escalonamento distingue diligência intermediária da última diligência 
   const repeated = await scheduler.scheduleDiligenceReminders();
   assert.equal(repeated.length, 0);
 });
+
+test('uma colisão de deduplicação concorrente não impede os demais avisos', async () => {
+  const items = ['already-claimed', 'next'].map((id) => ({
+    id, taskId: 'task-' + id, cycleId: 'cycle-' + id, ordinal: 1, status: 'SENT',
+    dueAt: new Date('2026-01-01T00:00:00Z'), ruleVersion: { steps: [{ id: 'step' }] },
+  }));
+  const stored = new Map();
+  const scheduler = createReminderScheduler({ prisma: {
+    $queryRaw: async () => [{ name: 'task_diligences' }],
+    taskDiligence: { findMany: async () => items },
+    outboxEvent: {
+      findUnique: async ({ where }) => stored.get(where.dedupeKey),
+      async create({ data }) {
+        stored.set(data.dedupeKey, data);
+        if (data.payloadJson.diligenceId === 'already-claimed') {
+          throw Object.assign(new Error('Aviso criado por outro worker'), { code: 'P2002' });
+        }
+      },
+    },
+  } });
+  assert.deepEqual(await scheduler.scheduleDiligenceReminders(), [
+    { diligenceId: 'next', eventType: 'DILIGENCE_LAST_OVERDUE' },
+  ]);
+  assert.equal(stored.size, 2);
+});

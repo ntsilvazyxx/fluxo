@@ -5,10 +5,16 @@ const ruleDetails = { steps: { orderBy: { position: 'asc' } }, action: { include
 const unavailable = (message) => new AppError(422, 'TASK_PROCESS_RULE_UNAVAILABLE', message);
 const calendarDetails = { calendar: true, schedules: true, exceptions: true };
 
-export async function bindProcess(tx, { taskId, teamId, process: input, now }) {
+export async function processBindingsAvailable(tx) {
   const [schema] = await tx.$queryRaw`SELECT TABLE_NAME AS name FROM information_schema.TABLES
     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='task_process_bindings'`;
-  if (!schema) throw new AppError(503, 'PROCESS_CATALOG_UNAVAILABLE', 'As tarefas de processo aguardam migração.');
+  return Boolean(schema);
+}
+
+export async function bindProcess(tx, { taskId, teamId, process: input, now }) {
+  if (!await processBindingsAvailable(tx)) {
+    throw new AppError(503, 'PROCESS_CATALOG_UNAVAILABLE', 'As tarefas de processo aguardam migração.');
+  }
   const norm = await tx.administrativeRuleVersion.findFirst({
     where: {
       actionId: input.actionId, status: 'APPROVED', fictional: process.env.FLUXO_ENV === 'HML',
@@ -38,10 +44,7 @@ export async function bindProcess(tx, { taskId, teamId, process: input, now }) {
 }
 
 export async function startProcessOnAcceptance(tx, taskId, now) {
-  if (!tx.taskProcessBinding) return;
-  const [schema] = await tx.$queryRaw`SELECT TABLE_NAME AS name FROM information_schema.TABLES
-    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='task_process_bindings'`;
-  if (!schema) return;
+  if (!tx.taskProcessBinding || !await processBindingsAvailable(tx)) return;
   const link = await tx.taskProcessBinding.findUnique({
     where: { taskId },
     include: { ruleVersion: true, calendarVersion: { include: calendarDetails } },

@@ -154,13 +154,13 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
     }) : [];
     const validFrom = binding.analysisStartAt;
     const leaveSuspensions = await prisma.taskAdministrativeLeave?.findMany({
-      where: { taskId: task.id },
+      where: { taskId },
       select: { startAt: true, returnedAt: true },
     }) ?? [];
-    const returnSuspensions = await prisma.taskRequest?.findMany({
-      where: { cycleId: cycle?.id, type: 'RETURN', status: 'APPROVED' },
+    const returnSuspensions = cycle ? await prisma.taskRequest?.findMany({
+      where: { cycleId: cycle.id, type: 'RETURN', status: 'APPROVED' },
       select: { pauseIntervals: { select: { startedAt: true, endedAt: true } } },
-    }) ?? [];
+    }) ?? [] : [];
     const extraSuspensions = [
       ...leaveSuspensions.map((item) => ({ startAt: item.startAt, endAt: item.returnedAt })),
       ...returnSuspensions.flatMap((item) => item.pauseIntervals.map((pause) =>
