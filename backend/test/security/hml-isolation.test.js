@@ -21,6 +21,16 @@ describe('Isolamento local da homologação', () => {
     assert.throws(() => validateHmlTarget(validUrl, 'test', { ...environment, FLUXO_ENV: '' }), /FLUXO_ENV/);
   });
 
+  it('aceita a mesma conta de testes sobre TLS e exige TLS no clone descartável', () => {
+    const tls = { ...environment, DB_TRANSPORT: 'tls' };
+    assert.equal(validateHmlTarget(validUrl, 'test', tls).database, tableRow.db);
+    assert.throws(() => validateHmlTarget(validUrl.replace(':3307/', ':3306/'), 'test', tls), /destino exclusivo/);
+    const clone = validUrl.replace('seaf_hml_test:', 'seaf_hml_ref_app_v2:').replace(/seaf_gestao_hml_test$/, 'seaf_hml_ref_block02');
+    const discard = { ...environment, HML_DISCARDABLE_REF: '1' };
+    assert.throws(() => validateHmlTarget(clone, 'test', discard), /exige TLS/);
+    assert.equal(validateHmlTarget(clone, 'test', { ...discard, DB_TRANSPORT: 'tls' }).database, 'seaf_hml_ref_block02');
+  });
+
   it('recusa schemas extras mesmo quando SHOW GRANTS contém somente concessões diretas restritas', async () => {
     const grant = 'GRANT SELECT, INSERT, UPDATE, DELETE ON `seaf\\_gestao\\_hml\\_test`.* TO account';
     const client = (schemas, grants = [grant], server = tableRow) => ({

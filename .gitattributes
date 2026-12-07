@@ -5,3 +5,4 @@
 /backend/prisma/hml-candidates/20261204135000_task_administrative_manifestations/migration.sql text eol=crlf
 /scripts/hml-migration-manifest*.json text eol=lf
 /scripts/hml-migration-manifest-BLOCO02-executor.json text eol=crlf
+/scripts/hml-audit-repair.mjs text eol=lf

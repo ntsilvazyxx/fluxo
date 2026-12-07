@@ -1,6 +1,6 @@
 import { factories } from '../../testing/integration/fixtures.js';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import request from 'supertest';
 import { createIntegrationApp as createApp } from '../../testing/integration/context.js';
@@ -8,7 +8,7 @@ import { createIntegrationPrisma as createPrismaClient } from '../../testing/int
 import { hashPassword } from '../../src/shared/security/password.js';
 
 const suite = process.env.RUN_DATABASE_INTEGRATION === '1' ? describe : describe.skip;
-const password = 'Senha-Forte-2026';
+const password = randomBytes(24).toString('base64url');
 const config = {
   corsOrigins: ['http://localhost:5173'], jwtAccessSecret: 'integration-secret-at-least-thirty-two-characters',
   accessTokenTtlSeconds: 900, refreshTokenTtlDays: 1, passwordResetTtlMinutes: 30,

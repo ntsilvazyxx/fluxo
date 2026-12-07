@@ -20,11 +20,11 @@ export class HmlGuardError extends Error {
 export const hmlError = (reason) => new HmlGuardError(reason);
 
 export function validateHmlTarget(value, purpose, environment = process.env) {
-  const discardTls = environment.HML_DISCARDABLE_REF === '1' && environment.DB_TRANSPORT === 'tls';
-  if (environment.FLUXO_ENV !== 'HML' || (!discardTls && environment.DB_TRANSPORT !== 'loopback')) {
-    throw hmlError('exige FLUXO_ENV=HML e DB_TRANSPORT=loopback.');
+  if (environment.FLUXO_ENV !== 'HML' || !['loopback', 'tls'].includes(environment.DB_TRANSPORT)) {
+    throw hmlError('exige FLUXO_ENV=HML e transporte MariaDB explícito.');
   }
   if (environment.HML_DISCARDABLE_REF === '1') {
+    if (environment.DB_TRANSPORT !== 'tls') throw hmlError('o runtime descartável exige TLS.');
     const discard = parseDatabaseUrl(value);
     if (discard.host !== '127.0.0.1' || discard.port !== HML_DB_PORT ||
         discard.database !== 'seaf_hml_ref_block02' || !['seaf_hml_ref_app_v2','seaf_hml_ref_app'].includes(discard.user) ||

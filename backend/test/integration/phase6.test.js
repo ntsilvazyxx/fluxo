@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { factories } from '../../testing/integration/fixtures.js';
 import { after, before, describe, it } from 'node:test';
@@ -11,7 +11,7 @@ import { createTaskFileScanner } from '../../src/modules/attachments/task-file-s
 import { hashPassword } from '../../src/shared/security/password.js';
 
 const suite = process.env.RUN_DATABASE_INTEGRATION === '1' ? describe : describe.skip;
-const password = 'Senha-Forte-2026';
+const password = randomBytes(24).toString('base64url');
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
   'base64',
