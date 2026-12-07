@@ -8,6 +8,18 @@ import { loadBlock02Plan } from '../../../scripts/hml-block02-plan.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('../../../scripts/hml-migration-manifest-BLOCO02-candidate.json', import.meta.url)));
 
+test('a correção isolada do clone restaura a mesma proteção de auditoria da baseline', () => {
+  const source = (relative) => readFileSync(new URL('../../prisma/' + relative, import.meta.url), 'utf8');
+  const [candidate] = statementsFor(source('hml-candidates/20261207120000_restore_audit_update_guard/migration.sql'));
+  const original = statementsFor(source('migrations/20261111171000_add_integrity_constraints/migration.sql'))
+    .find((sql) => sql.includes('CREATE TRIGGER `trg_audit_events_append_only_update`'));
+
+  assert.equal(candidate, original);
+  assert.match(candidate, /BEFORE UPDATE ON `audit_events`\nFOR EACH ROW/);
+  assert.match(candidate, /SIGNAL SQLSTATE '45000'/);
+  assert.equal(manifest.pending.some(({ name }) => name === '20261207120000_restore_audit_update_guard'), false);
+});
+
 test('lote candidato mantém a versão operacional e valida SQL aditivo e ordem das FKs', () => {
   const original = loadIncrementalPlan();
   assert.equal(original.files.length, manifest.baseline.migrations);

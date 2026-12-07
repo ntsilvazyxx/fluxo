@@ -12,7 +12,7 @@ import { createOutboxService } from '../../src/modules/outbox/outbox.service.js'
 import { hashOpaqueToken } from '../../src/shared/security/tokens.js';
 import { fixtures } from '../../testing/integration/fixtures.js';
 import { HML_TEST_DATABASE } from '../../src/config/hml.js';
-import { readApprovedHmlStructure } from '../../src/infrastructure/database/hml-schema-versioned.js';
+import { readApprovedHmlStructure, resolveApprovedPlanForVersion } from '../../src/infrastructure/database/hml-schema-versioned.js';
 import { loadIncrementalPlan } from '../../../scripts/hml-incremental-plan.mjs';
 import { testDatabase } from '../../testing/integration/context.js';
 
@@ -34,9 +34,10 @@ describe('Fase 9 estabilização - recuperação com transporte local', { skip: 
   it('migração compensatória mantém cadeia de checksums e arquivos MFA fora do cliente ativo', async () => {
     const rows = await prisma.$queryRaw`SELECT migration_name AS name, checksum, finished_at AS finished, rolled_back_at AS rolledBack FROM _prisma_migrations ORDER BY migration_name`;
     const hml = process.env.INTEGRATION_DATABASE_NAME === HML_TEST_DATABASE;
-    const plan = hml ? loadIncrementalPlan() : null;
+    const approved = hml ? readApprovedHmlStructure(HML_TEST_DATABASE) : null;
+    const plan = hml ? (approved ? resolveApprovedPlanForVersion(approved.version) : loadIncrementalPlan()) : null;
     if (hml) {
-      const expected = readApprovedHmlStructure(HML_TEST_DATABASE)?.migrations ?? plan.baseline.migrations;
+      const expected = approved?.migrations ?? plan.baseline.migrations;
       assert.equal(rows.length, expected);
     }
     for (const [index, row] of rows.entries()) {
