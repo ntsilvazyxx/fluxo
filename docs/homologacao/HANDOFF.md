@@ -1,5 +1,15 @@
 # FLUXO — Bloco 01
 
+## Estado final para transferência — 08/12/2026
+
+- **Homologação técnica e aprovação pessoal concluídas.** A campanha conectada em `seaf_gestao_hml_test` aprovou **14 suítes e 117 testes**. A última execução offline aprovou **972 testes** (709 no backend e 263 no frontend), além do build e da validação Prisma.
+- **M22 concluída nos dois bancos HML** da instância dedicada 3307. `seaf_gestao_hml` e `seaf_gestao_hml_test` têm **22 migrações concluídas**. O aceite do principal está documentado em [ACEITE-M22-DILIGENCIAS-S07.md](ACEITE-M22-DILIGENCIAS-S07.md).
+- **Integração ao projeto original e M22 na instância original pendentes.** Na máquina de origem, obtenha `origin/homologacao` e siga a seção **Execução na máquina de origem** do [plano de integração](PLANO-INTEGRACAO-ORIGINAL.md#execução-na-máquina-de-origem). Identifique o checkout e a base reais, confira o histórico, preserve configuração e armazenamento e valide os backups. Qualifique o executor para o destino e obtenha o aceite S07 específico antes de qualquer DDL. A ramificação `main` fica fora da integração.
+- **Sete anexos históricos pendentes.** Recupere os objetos físicos na origem e preserve os metadados. Configurações locais, credenciais, chaves TLS privadas, arquivos de armazenamento, dumps e evidências em `.artifacts/` ficam fora do Git. Se precisar transportar o runtime HML, use um canal protegido para o material necessário. O armazenamento HML incompleto fica separado do armazenamento original.
+
+As seções abaixo registram checkpoints históricos, incluindo estados intermediários anteriores à aprovação e à aplicação no principal.
+
+
 ## Retomada na nova máquina — 05/12/2026
 
 O checkpoint transferido é `e7ca431623aba5e4f1bf411880d027c81262e9b0`, branch `homologacao`. HML-00 e Bloco 01 foram encerrados na origem, com 15 migrações nos dois destinos e aceite no [registro do Bloco 01](APROVACAO-BLOCO-01.md). O ponto de retomada é a campanha independente dos HML-04 a 07, com foco no HML-07. As seis migrações candidatas do Bloco 02 foram qualificadas apenas na referência descartável. Prazo-alvo informado: 07/12/2026.
