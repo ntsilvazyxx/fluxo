@@ -318,7 +318,7 @@ export function TaskCreateForm({
   return (
     <form
       onSubmit={submit}
-      className={`space-y-4 ${isModal ? '' : 'mt-7 rounded-2xl border border-border bg-white p-5 sm:p-7'
+      className={`space-y-2.5 ${isModal ? '' : 'mt-7 rounded-2xl border border-border bg-white p-5 sm:p-7'
         }`}
     >
       {user.role.code === 'ADMIN_MASTER' && (
@@ -369,7 +369,7 @@ export function TaskCreateForm({
         />
       </FormField>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-2.5 sm:grid-cols-2">
         <FormField label="Equipe">
           <select
             aria-label="Equipe"
@@ -404,6 +404,9 @@ export function TaskCreateForm({
         </FormField>
 
         {selectedAssignee?.overloaded && <p role="status" className="text-sm text-amber-800 sm:col-span-2">O responsável tem {selectedAssignee.activeCount} atribuições ativas. Você pode continuar o encaminhamento.</p>}
+      </div>
+
+      <div className="grid gap-2.5 sm:grid-cols-3">
         <FormField label="Prioridade">
           <select
             aria-label="Prioridade"
@@ -433,22 +436,20 @@ export function TaskCreateForm({
           </select>
         </FormField>
 
-        <div className="sm:col-span-2">
-          <FormField label="Prazo de execução">
-            <select
-              aria-label="Prazo de execução"
-              name="executionDurationMinutes"
-              defaultValue="1440"
-              className="field"
-            >
-              {executionOptions.map(([value, label]) => (
-                <option key={value} value={String(value)}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </FormField>
-        </div>
+        <FormField label="Prazo de execução">
+          <select
+            aria-label="Prazo de execução"
+            name="executionDurationMinutes"
+            defaultValue="1440"
+            className="field"
+          >
+            {executionOptions.map(([value, label]) => (
+              <option key={value} value={String(value)}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </FormField>
       </div>
 
       <div className="space-y-2 pt-1">

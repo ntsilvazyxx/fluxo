@@ -24,7 +24,7 @@ export const createAttachmentRouter = ({ prisma, config, taskFiles, receiveTaskF
   router.get('/config', (_req, res) => res.json({ data: { maxBytes: config.attachmentTechnicalMaxBytes } }));
   router.post('/staged', (req, _res, next) => {
     if (!['SECRETARY', 'MANAGER', 'TECHNICIAN'].includes(req.auth.roleCode) &&
-        !(req.auth.roleCode === 'ADMIN_MASTER' && canAdminCreateTask(config))) {
+        !(req.auth.roleCode === 'ADMIN_MASTER' && canAdminCreateTask(config, req.auth.userId))) {
       return next(new AppError(403, 'ATTACHMENT_UPLOAD_FORBIDDEN', 'Sem permissão para enviar anexos.'));
     }
     next();

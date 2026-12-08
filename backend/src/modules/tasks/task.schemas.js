@@ -106,6 +106,7 @@ export const createTaskSchema = z.object({
       priority: priorities.default('NORMAL'),
       acceptanceDurationMinutes: z.coerce.number().pipe(acceptanceMinutes),
       executionDurationMinutes: z.coerce.number().pipe(executionMinutes),
+      process: z.object({ actionId: uuid, validityEndsAt: z.iso.datetime().optional() }).optional(),
       links: z.array(taskLinkUrl).max(50).optional(),
       initialAttachmentIds: z.array(uuid).max(1000).default([]),
       reason: reason.optional(),

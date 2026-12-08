@@ -1,5 +1,52 @@
 # FLUXO — Bloco 01
 
+## Retomada na nova máquina — 05/12/2026
+
+O checkpoint transferido é `e7ca431623aba5e4f1bf411880d027c81262e9b0`, branch `homologacao`. HML-00 e Bloco 01 foram encerrados na origem, com 15 migrações nos dois destinos e aceite no [registro do Bloco 01](APROVACAO-BLOCO-01.md). O ponto de retomada é a campanha independente dos HML-04 a 07, com foco no HML-07. As seis migrações candidatas do Bloco 02 foram qualificadas apenas na referência descartável. Prazo-alvo informado: 07/12/2026.
+
+### Inventário offline e limites
+
+- Dump da referência `seaf_hml_ref_block02`, MariaDB 10.11.16. Tamanho de 7.831.732 bytes e SHA-256 `51e661529cf5bcad6cb3d6b1ece99b7de6c5d95c7b62318ade9021a138efee66`, idêntico ao registro da transferência. Original preservado.
+- O SQL contém 60 tabelas, 236 declarações de índices incluindo chaves primárias, 119 FKs, 37 cláusulas CHECK e 37 triggers com definer `root@127.0.0.1`. O inventário histórico cita 279 constraints e diverge na contagem de índices. Charset padrão `utf8mb4` e collation `utf8mb4_unicode_ci`. Ausência de `USE`, DDL de banco e referências explícitas a outros schemas. Há 60 `DROP TABLE IF EXISTS`, locks e desativação temporária de verificações de FK e unicidade. Qualquer restauração futura exige destino vazio e verificação explícita de órfãos. A diferença entre 37 gatilhos exportados e 38 previstos no plano permanente permanece aberta.
+- As 21 entradas concluídas e sem rollback correspondem às 14 migrações base, ao incremental de links e às seis candidatas de deliberações, catálogo, vínculo processual, diligências, afastamentos e manifestações. Todos os checksums conferem com conteúdo local literal ou equivalente após ajuste de finais de linha. Nove comparações de bytes no checkout inicial exigiram LF ou CRLF, incluindo três hashes do histórico em CRLF. Manifestos e executor exigem os bytes fixados em cada pacote. Preservar checksums e históricos originais.
+- As tabelas mapeadas no schema Prisma estão presentes e os campos dos 57 modelos gerados têm colunas correspondentes. A tabela de histórico, objetos ignorados pelo Client, colunas auxiliares e triggers exigem validação estrutural própria. A comparação offline não certifica comportamento, tipos em execução ou integridade dos registros.
+- O dump preserva 720 tarefas, 167 equipes, 12 links, 2.231 eventos de auditoria e dados administrativos. Há 572 usuários de aplicação, sendo 529 ativos e 43 inativos. Os quatro perfis são Admin Master (93), Gestor (208), Secretário (86) e Técnico (185). Há registros de sessões, tokens de recuperação, notificações, entregas e outbox. Preservar a referência sem iniciar workers ou reaproveitar autenticação antiga. Usar credenciais e chaves novas para as fixtures, com `MAIL_ENABLED=0`.
+- Os metadados incluem 133 arquivos de tarefa, 98 registros de imagens, 35 anexos legados e 49 uploads em staging, com possível sobreposição. Nenhuma chave inventariada foi localizada nas raízes candidatas consultadas. O SQL não entrega os binários do armazenamento privado, as chaves antigas, os backups autônomos dos dois bancos, nem o estado particular de cada um na origem.
+
+### Ambiente e decisão
+
+- A restauração de referência ocorreu na interação anterior em `127.0.0.1:3307`, Server ID `330700`, com TLS validado pelo cliente MariaDB. Foram observadas 21 migrações, 60 tabelas, 119 FKs e 37 triggers. O datadir está vinculado ao checkout `C:\fluxo`. Nenhuma restauração, conexão SQL ou DDL foi executada nesta etapa offline. Os bancos permanentes não foram recuperados e a porta 3306 segue separada.
+- O clone dedicado em `C:\Projetos\Fluxo-HML` parte do mesmo commit. Os arquivos não rastreados `fix_args.ps1`, `gen_iniciar.cmd`, o SQL antigo e o stash anterior permanecem em `C:\fluxo`. Node 24.16.0, npm 11.13.0, Prisma 7.10.1, conector MariaDB 3.5.4 e MariaDB 10.11.16 instalados. Configuração Vite isolada em 5174, com proxy planejado para 3011. Backend e frontend HML não foram publicados. ClamAV e base de assinaturas local ainda não foram localizados e requerem qualificação antes de validar anexos.
+- O guard compara o datadir com o caminho do checkout e aceita TLS no modo descartável. Nos destinos permanentes, o código atual exige `loopback`. Revisar a compatibilidade com TLS validado e o datadir em uma etapa offline antes da campanha permanente. Manter verificação de identidade, grants, privacidade do volume, RBAC, auditoria e bloqueio ao Prisma CLI conectado.
+- Adotar B como recuperação dos destinos permanentes, com C para fixtures novas e A como fonte de comparação estrutural e funcional no descartável existente. Reconstituir primeiro a baseline 14 e o Bloco 01 até 15 em teste mediante executor e artefatos revisados e renovação das aprovações. Usar a referência para comparar estruturas e cenários, sem copiar o estado de autenticação, a fila de e-mails ou registrar migrações por inferência. Após testes e recuperação ensaiada, preparar aceite separado para o principal. Submeter o Bloco 02 como lote distinto.
+
+### Estado por SDD
+
+| SDD | Evidência e ponto de retomada |
+| --- | --- |
+| 00 Ambiente | Encerrado na origem. Reconstrução e readiness pendentes nesta máquina. |
+| 01 Links | Bloco 01 homologado na origem. Regressão após recuperar a baseline. |
+| 02 Anexos | Bloco 01 homologado na origem. Regressão com ClamAV, volume privado e novos arquivos sintéticos. |
+| 03 Carga ativa | Bloco 01 homologado na origem. Revalidar elegibilidade, alerta e outbox interno. |
+| 04 Deferimento | Implementado e parcialmente exercitado. Falta campanha independente de deliberação, complementação, reencaminhamento e anexos. |
+| 05 Catálogo | Catálogo e vínculo implementados. Criação pelo Secretário e 403 para Gestor registrados. Cinco valores normativos, publicação oficial e atualização retroativa pendentes. |
+| 06 Diligências | Fluxo base implementado. Campanha 1–3 com bloqueio da quarta, anexos, vencimento e escalonamento pendentes. |
+| 07 Prazos | Relógio, suspensão e retomada implementados, com afastamentos e manifestação no candidato. Falta provar sobreposição, devolução, redistribuição e limites de prorrogação. |
+| 08 E-mails e recebimento | Infraestrutura de e-mail/outbox e recebimento parcial no fluxo base. Sem aceite específico; entrega real desativada. |
+| 09 Notificações e vencimentos | Notificações internas existentes. Agendamento e escalonamento de vencimentos pendentes. |
+| 10 Kanban e dashboard | Kanban/dashboard existentes e correção de chave no checkpoint. Sem aceite do SDD completo. |
+| 11 Homologação integrada | Campanhas anteriores parciais e Bloco 01 aceito. Regressão integral na nova máquina e aceite final pendentes. |
+
+### Validação executada nesta máquina
+
+- A leitura offline das tuplas e a checagem das 119 FKs exportadas encontraram zero referências órfãs e nenhuma tupla com quantidade de campos divergente. A verificação conectada após recuperação continua pendente.
+- O ajuste local de finais de linha no clone dedicado fez os bytes corresponderem aos manifestos sem editar hashes ou conteúdo lógico. O `npm run check` passou com 685 testes de backend e 263 de frontend, build, Prisma Generate/Validate e lint com sete avisos. O Vite retornou HTTP 200 em `http://localhost:5174/login` em uma execução temporária. Backend, prontidão, login real e fluxos conectados não foram executados.
+- Os planos locais `.artifacts/hml-recovery-baseline-plan.json` e `.artifacts/hml-recovery-block01-plan.json` foram gerados pelo executor em modo `Planejar` para o banco de testes. A baseline tem 14 migrações e 198 instruções. O Bloco 01 acrescenta uma migração. Esses planos servem à revisão, sem assinatura de autorização.
+
+### Próximo passo
+
+Revisar a compatibilidade TLS/guard e o datadir da instância para o clone dedicado. Submeter os planos gerados para `seaf_gestao_hml_test` ao DBA e à operação para autorização específica de destino, instância, cliente TLS, privilégios temporários e janela UTC, incluindo recuperação e revogação. O aceite de teste não libera o principal. Depois da autorização, verificar histórico, assinatura estrutural, FKs e órfãos antes de autenticação/RBAC, health/readiness, Kanban, links, anexos, carga ativa, deferimento, catálogo, diligências, suspensão e retomada. Registrar o resultado real antes de solicitar o aceite separado do principal ou do Bloco 02.
+
 ## Retomada em 03/12/2026
 
 Trabalho em `C:\Projetos\Fluxo-HML`, branch `homologacao`. O SDD-HML-00 está encerrado conforme orientação de Nathan. O diff anterior permanece como ponto de partida.
@@ -475,3 +522,17 @@ Nos SDDs 08 a 10, passaram 20 testes offline focados. O agendador de diligência
   2. Investigar e corrigir o HTTP `500` em `POST /api/v1/tasks/:taskId/diligences` (`bloco02-sdd04-10.test.js` linhas `210` e `387`) e adicionar teste conectado dedicado às diligências universais.
   3. Reexecutar todas as **14 suítes de integração conectada** em `seaf_gestao_hml_test`.
   4. Após 14/14 aprovadas, formalizar o aceite S07 separado para `seaf_gestao_hml`, aplicar a Migração #22 no principal, reiniciar `:3011`/`:5174` e concluir a homologação visual em Chrome (`1440×900`, `1366×768`, `768×1024`, `390×844`).
+
+## Retomada local M22 — 08/12/2026
+
+A campanha conectada terminou com 14 suítes e 117 testes aprovados. O principal permanece em 21 migrações e o teste em 22. Consulte [VALIDATION-REPORT.md](VALIDATION-REPORT.md#retomada-m22-nesta-máquina--08122026) e a minuta `.artifacts/m22-principal-aceite-pendente.json`. O próximo passo requer autorização específica para a janela S07 no banco principal.
+
+## M22 no principal e entrega para validação — 08/12/2026
+
+O aceite `M22-PRINCIPAL-20261208-R1` foi executado e verificado em `seaf_gestao_hml`. Principal e teste estão com 22 migrações. A aplicação está em http://localhost:5174 com API local 3011. A campanha pós-M22 e as métricas do Chrome estão no [VALIDATION-REPORT.md](VALIDATION-REPORT.md). Os dados históricos dos sete anexos sem objeto físico foram preservados. A validação pessoal e a eventual integração ao projeto original permanecem pendentes. As alterações estão locais na branch `homologacao`.
+
+## Aprovação pessoal e preparação da integração — 08/12/2026
+
+Em 08/12/2026, o responsável confirmou a validação pessoal e aprovou a extinção da modalidade, a classificação administrativa opcional, as diligências universais com prazos de 7/5/3 dias úteis, suspensão e retomada do prazo, três diligências por ciclo e a revisão do Kanban, da criação e do detalhe. Autorizou a consolidação da homologação e a preparação da integração. O DDL em 3306 exige aceite S07 específico.
+
+A base documentada de origem e a instância local homônima têm históricos distintos. Consulte [PLANO-INTEGRACAO-ORIGINAL.md](PLANO-INTEGRACAO-ORIGINAL.md). Os sete objetos físicos de anexos históricos seguem pendentes de transferência.

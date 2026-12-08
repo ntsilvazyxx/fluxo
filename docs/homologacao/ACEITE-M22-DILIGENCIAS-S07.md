@@ -126,3 +126,19 @@ Após restauração limpa verificada de `seaf_gestao_hml_test` (`afcb9b87a6a1003
 - **Novo hash do executor (`M22-3307-1.0.3`):** `297c0091a6791446bd085db78c8c356857d26501277505727070a9954798270e` (`4/4` testes offline + `eslint` limpos).
 - **Demais hashes inalterados:** Manifesto `ff0f2e45a03181f1ef01af96b5360cf7a8787f2523f7d8274ade2b7e3799057b`, SQL `b16fd983f9f3825f98df773041eb86e1b06a89fe2a6cfccb0ba971fab06610d0`, CA `50b11f5881ed160fb93fdd9a1a2fe692e025055dc2607f404fa9afe8311a653f`.
 - **Ação pendente:** restaurar novamente `seaf_gestao_hml_test` de `m22-test-pre-migracao-full.sql` e executar `M22-3307-1.0.3`.
+
+## Execução no principal — M22-PRINCIPAL-20261208-R1 — 08/12/2026
+
+- Aceite condicionado recebido nesta conversa. Executor `M22-3307-1.0.3` e artefatos conferidos. Janela formalizada em UTC de `2026-12-08T15:38:32.564Z` a `2026-12-08T23:38:32.564Z`. Registro operacional protegido em `.artifacts/hml-mariadb/tls-staging/m22-principal-aceite.json`.
+- Hashes conferidos: executor `297c0091a6791446bd085db78c8c356857d26501277505727070a9954798270e`, manifesto `ff0f2e45a03181f1ef01af96b5360cf7a8787f2523f7d8274ade2b7e3799057b`, SQL `b16fd983f9f3825f98df773041eb86e1b06a89fe2a6cfccb0ba971fab06610d0` e CA local `06ab1b471c2a8860a5ac4c0e13e77c28f16481379c0447f79a696d0bed596e5d`. A CA é da instância local.
+- MariaDB 10.11.16 em `127.0.0.1:3307`, server ID `330700`, TLS 1.3. Nenhuma sessão concorrente no principal. Dois backups integrais de 505.958 bytes e 38 triggers, ambos SHA-256 `ae91dedba6b271d193719ba625cd865ff7db739315faf2f3851850e509c64e5f`. Uma exportação imediatamente anterior à execução reproduziu o hash.
+
+| Dump recebido | SHA-256 do HANDOFF | SHA-256 recebido |
+| --- | --- | --- |
+| Principal | `86fefb49ca1d5a916323875603f42caabae6fc9d458a4d98efa242e30982cc5e` | `a02fdda51dacdad9ff5efb9f6493187e6b6e925138e53f52edb0f8c507b33de7` |
+| Teste | `654964e6e34ed9a67c25d460cfc71ee02aab6f28aa7c85e6c6a3ee2b1ee9998f` | `ab3dbbef395f98c48c7116afa479dcc2083068413a7bcf45487b7fe50f51dcf8` |
+
+- O dump principal recebido e o backup local pré-M22 têm as mesmas 878 linhas nas 60 tabelas, com digest de linhas SQL ordenadas `d0436f417ed3f7180367a72d5d5142fc8338291e73d515be2f3cbb21ab391033`. Contagens de origem e locais coincidem para 10 usuários, 3 equipes, 18 tarefas, 20 ciclos, 1 diligência, 1 vínculo e 197 eventos de auditoria.
+- O dump de teste recebido contém 24.444 linhas, incluindo 883 usuários, 266 equipes, 1.173 tarefas, 1.243 ciclos, 12 diligências, 6 vínculos, 3.825 eventos de auditoria e 22 migrações. O checkpoint de teste anterior à M22 registrava 841, 252, 1.120, 1.187, 12, 6 e 3.643, respectivamente. A comparação com o teste local após a campanha confirmou todas as linhas recebidas de migrações, auditoria, diligências e vínculos. As exportações exatas da origem e o método de serialização dos digests antigos não estavam disponíveis para reproduzir os hashes de dados publicados.
+- `Diagnosticar → Aplicar → Verificar` concluído pelo executor no principal. Das 21 migrações anteriores, todas conservaram seus registros e checksums. A comparação pós-M22 confirmou as 878 linhas preexistentes nos campos anteriores, com as novas colunas de vínculo de regra nulas para os registros legados. Resultado pré-homologação: 22 migrações, 62 tabelas, 122 FKs, 38 triggers e zero órfãos. A assinatura estrutural é `cfe1a6ac05d1fd977b0d592741b08c6dd5e8a1b968a4f624b5a93f515f07e118`.
+- Auditoria append-only verificada após M22. A regra `OPERATIONAL_DEFAULT` contém três passos de 7, 5 e 3 dias úteis. Os grants mínimos temporários foram revogados. A conta definidora voltou a `ACCOUNT LOCK` com as 17 concessões residuais além de USAGE. O MariaDB reordenou duas colunas na apresentação de um grant, com os mesmos privilégios efetivos.

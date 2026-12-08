@@ -313,3 +313,36 @@ A verificação final de apresentação passou em 263 testes de frontend. Build 
   - Interrompida (1): `phase6.test.js`.
   - Não executadas (5): `phase7.test.js`, `phase8.test.js`, `phase9.test.js`, `running-clock.test.js`, `tasks.test.js`.
 - **Pendências S07 e próximas etapas:** corrigir o HTTP `500` em `POST /tasks/:taskId/diligences`, concluir 14/14 suítes conectadas no banco de testes, formalizar o aceite separado para `seaf_gestao_hml`, aplicar M22 no principal e executar a validação visual comparativa em Chrome.
+
+## Retomada M22 nesta máquina — 08/12/2026
+
+- Checkout dedicado em `C:\Projetos\Fluxo-HML`, branch `homologacao` em `cfef230`. O HANDOFF identifica `9e40318` como a base do commit de transferência. As correções desta sessão estão no checkout local.
+- Os SQLs recebidos têm SHA-256 diferentes dos registrados na origem. Os dumps e os bancos restaurados contêm 21 migrações no principal e 22 no teste. Os checksums Prisma e as assinaturas de estrutura e triggers conferem com as referências documentadas.
+- MariaDB 10.11.16 em `127.0.0.1:3307`, ID `330700`, TLS 1.3 com validação de CA e SAN. Zero referências órfãs em 119 FKs no principal e 122 no teste. UPDATE e DELETE da auditoria bloqueados com SQLSTATE 45000 em ambos. Definidores bloqueados para login.
+- A rota de diligências usava um campo inexistente no Prisma. A correção atualiza o prazo do ciclo e registra a retomada na auditoria de prazo. O vínculo processual opcional voltou a funcionar. A quota de scanners conta reservas em vigência e preserva o registro das expiradas.
+- Campanha conectada de 14 suítes em `seaf_gestao_hml_test`: 117 passaram, zero falhas ou ignorados. Inclui diligência sem classificação, suspensão e retomada, integridade e a Fase 6 com onze uploads concorrentes e ClamAV 1.5.5 ativo. O log está em `.artifacts/m22-integration-final.log` (SHA-256 `f88ea1b997b483bdeed5114562de8a441f10df79886e332d3c01c26a5a1d1f9c`).
+- `npm run check`: 709 testes de backend e 263 de frontend passaram. Build e Prisma passaram. ESLint registrou sete avisos.
+- Frontend 5174 e backend 3011 responderam HTTP 200 com `MAIL_ENABLED=0`. O volume privado está configurado. Sete arquivos publicados no banco principal têm metadados preservados e faltam os objetos físicos da origem.
+- Após a campanha, frontend e backend foram parados para preservar a quiescência do principal. MariaDB HML segue ativo. Duas exportações TLS idênticas com 38 triggers, SHA-256 `ae91dedba6b271d193719ba625cd865ff7db739315faf2f3851850e509c64e5f`. Minuta `M22-PRINCIPAL-20261208-R1` em `.artifacts/m22-principal-aceite-pendente.json`, aguardando autorização específica para M22 no principal.
+
+## Homologação pós-M22 no principal — 08/12/2026
+
+- `M22-PRINCIPAL-20261208-R1` executado em `seaf_gestao_hml`. Backend 3011, frontend 5174 e prontidão HTTP 200. MariaDB 3307 com TLS 1.3, `MAIL_ENABLED=0`, ClamAV ativo. Os 117 testes conectados nas 14 suítes passaram antes do aceite. O `npm run check` passou após o ajuste visual.
+- No principal, 40 verificações HTTP validaram a tarefa sintética elegível sem classificação/SIGADOC, sequência de diligências, resposta, encerramento, suspensão, retomada, bloqueio da quarta, nova imagem, anexo verificado e download byte a byte, e nova deliberação. O formulário mobile no Chrome criou outra tarefa com HTTP 201 e sem os campos de classificação; a varredura axe limitada ao modal retornou zero violações WCAG A/AA.
+- Capturas no Google Chrome 158.0.8127.108 com as mesmas contas, tarefa e dados nos dois frontends. O antes usa o checkout `43b0a84` servido em `5176` durante a campanha, com a API comum da HML. Foram revistos Kanban, criação, modal e página de detalhes, histórico de prazos, links, anexos, diligências e deliberações. As capturas estão em `.artifacts/m22-visual` e o navegador registrou zero erros JavaScript nas oito combinações.
+
+| Viewport | Altura do cartão (px) | Cartões inteiros no viewport | Altura rolável do formulário (px) | Conteúdo rolável no detalhe (px) |
+| --- | ---: | ---: | ---: | ---: |
+| desktop 1440×900 | 197,1 → 159,5 | 8 → 9 | 668 → 617 | 3517 → 3028 |
+| notebook 1366×768 | 197,1 → 159,5 | 6 → 7 | 668 → 520 | 3517 → 3028 |
+| tablet 768×1024 | 231,3 → 199,1 | 9 → 9 | 668 → 617 | 3556 → 3067 |
+| mobile 390×844 | 231,3 → 199,1 | 5 → 5 | 848 → 839 | 4078 → 3621 |
+
+- O cartão medido foi o da tarefa sintética. As larguras de coluna permaneceram em 448, 423, 245 e 245 px, respectivamente. Nenhum dos quatro viewports apresentou overflow horizontal no documento. Prioridade e prazos compartilham uma linha onde há largura suficiente, mantendo a ordem e os rótulos dos campos.
+- Sete anexos históricos ainda têm somente os metadados. Os objetos físicos precisam ser recuperados da origem. A homologação de uploads novos foi concluída com arquivos sintéticos próprios.
+
+## Aprovação pessoal e preparação da integração — 08/12/2026
+
+Em 08/12/2026, o responsável confirmou a validação pessoal e aprovou a extinção da modalidade, a classificação administrativa opcional, as diligências universais com prazos de 7/5/3 dias úteis, suspensão e retomada do prazo, três diligências por ciclo e a revisão do Kanban, da criação e do detalhe. Autorizou a consolidação da homologação e a preparação da integração. O DDL em 3306 exige aceite S07 específico.
+
+A base documentada de origem e a instância local homônima têm históricos distintos. Consulte [PLANO-INTEGRACAO-ORIGINAL.md](PLANO-INTEGRACAO-ORIGINAL.md). Os sete objetos físicos de anexos históricos seguem pendentes de transferência.

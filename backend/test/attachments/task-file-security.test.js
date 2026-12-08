@@ -273,9 +273,15 @@ it('limita scanners entre instâncias e recusa arquivo alterado durante inspeç�
       return { result: 'CLEAN' };
     } },
   });
+  const expiredReservation = {
+    id: randomUUID(), uploadedById: actorId, sizeBytes: BigInt(maxBytes),
+    state: 'SCANNING', expiresAt: new Date(Date.now() - 60_000),
+  };
+  db.state.taskFile.push(expiredReservation);
   const first = db.stage().then((response) => response);
-  await scanning.promise;
   try {
+    const started = await Promise.race([scanning.promise.then(() => true), first.then(() => false)]);
+    assert.equal(started, true);
     const second = await db.stageOnSecondInstance();
     assert.equal(second.status, 429);
     assert.equal(second.body.error.code, 'TASK_FILE_SCANNER_BUSY');
@@ -283,6 +289,7 @@ it('limita scanners entre instâncias e recusa arquivo alterado durante inspeç�
     release.resolve();
   }
   assert.equal((await first).status, 503);
+  assert.deepEqual(db.state.taskFile, [expiredReservation]);
   assert.equal(db.state.stagedUpload.length, 0);
   assert.deepEqual(await db.disk(), []);
 });

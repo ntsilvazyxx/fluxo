@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { hasHmlTaskOperatorException } from '../../config/features.js';
 import { authenticate } from '../../middlewares/authenticate.js';
 import { validate } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../shared/http/async-handler.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import { executeIdempotent, requireIdempotencyKey } from '../../shared/http/idempotency.js';
 import { scopeWhere, lockTaskPointer } from '../tasks/task.service.js';
-import { requireExpectedVersion } from '../tasks/task.policy.js';
+import { activeDeadlineAt, requireExpectedVersion } from '../tasks/task.policy.js';
 import { createAttachmentService } from '../attachments/attachment.service.js';
 import { addAdministrativeDays, administrativeBalance, administrativeValidity } from '../deadline/administrative-clock.js';
 import { accessConflict, netSuspensionMilliseconds, nextDiligenceState, nextDiligenceStep, openStatuses } from './diligence.policy.js';
@@ -227,6 +228,8 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
 
     const inProgress = Boolean(cycle && !cycle.closedAt && cycle.status === 'IN_PROGRESS');
     const isAssigned = Boolean(cycle?.assignments.some(({ userId }) => userId === actor.userId));
+    const canOpenAsAdmin = inProgress && actor.roleCode === 'ADMIN_MASTER' &&
+      hasHmlTaskOperatorException(config, actor.userId);
     const canWork = inProgress && actor.roleCode !== 'ADMIN_MASTER' && (managerial(actor) || isAssigned);
 
     const all = await prisma.taskDiligence.findMany({
@@ -297,7 +300,8 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
       canWork,
       canManage: canWork && managerial(actor),
       recipients,
-      canDraft: canWork && Boolean(validFrom) && !hasOpen && usedInCycle < resolvedRule.max,
+      canSend: canOpenAsAdmin,
+      canDraft: (canWork || canOpenAsAdmin) && Boolean(validFrom) && !hasOpen && usedInCycle < resolvedRule.max,
       max: resolvedRule.max,
       used: usedInCycle,
       ruleSet: {
@@ -348,7 +352,7 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
           const { task, parentCycle } = await lockTaskPointer(tx, params.taskId);
           const cycle = await tx.taskCycle.findUniqueOrThrow({
             where: { id: task.currentCycleId },
-            include: { assignments: { where: { endedAt: null }, select: { id: true, userId: true, acceptedAt: true, deadlineAt: true } } },
+            include: { assignments: { where: { endedAt: null }, select: { userId: true } } },
           });
           if (cycle.closedAt || parentCycle?.closedAt || cycle.status !== 'IN_PROGRESS') throw accessConflict('O ciclo precisa estar em andamento.');
           requireExpectedVersion(cycle, body.expectedVersion);
@@ -358,11 +362,14 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
           const binding = await initialRecord(tx, task.id);
           if (binding && !binding.analysisStartAt) throw accessConflict('A tarefa ainda não tem prazo administrativo iniciado.');
 
-          if (actor.roleCode === 'ADMIN_MASTER') throw denied();
-          if (!managerial(actor) && receiving?.cycleId !== cycle.id &&
-            !cycle.assignments.some(({ userId }) => userId === actor.userId)) throw denied();
           const kind = creating ? 'DRAFTED' : body.kind;
-          if (['SEND', 'CANCEL', 'CLOSE_MET', 'CLOSE_UNMET'].includes(kind) && !managerial(actor)) throw denied();
+          const admin = actor.roleCode === 'ADMIN_MASTER';
+          const adminOpening = admin && hasHmlTaskOperatorException(config, actor.userId) &&
+            (creating || kind === 'SEND');
+          if (admin && !adminOpening) throw denied();
+          if (!adminOpening && !managerial(actor) && receiving?.cycleId !== cycle.id &&
+            !cycle.assignments.some(({ userId }) => userId === actor.userId)) throw denied();
+          if (['SEND', 'CANCEL', 'CLOSE_MET', 'CLOSE_UNMET'].includes(kind) && !adminOpening && !managerial(actor)) throw denied();
 
           const when = body.occurredAt ? new Date(body.occurredAt) : now;
           const lowerBound = binding?.analysisStartAt ?? cycle.openedAt;
@@ -435,7 +442,8 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
             if (kind === 'RESPOND') change.responseAt = when;
             if (current.suspendFrom && !current.suspendUntil && ['RESPOND', 'CANCEL', 'CLOSE_MET', 'CLOSE_UNMET'].includes(kind)) {
               change.suspendUntil = when;
-              if (!binding && cycle.executionDeadlineAt) {
+              const deadline = activeDeadlineAt(cycle);
+              if (!binding && deadline) {
                 const leaves = await tx.taskAdministrativeLeave?.findMany({
                   where: { taskId: task.id, cycleId: cycle.id },
                   select: { startAt: true, returnedAt: true },
@@ -451,24 +459,20 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
                 ];
                 const netMs = netSuspensionMilliseconds(current.suspendFrom, when, otherSuspensions);
                 if (netMs > 0) {
-                  const newDeadline = new Date(cycle.executionDeadlineAt.getTime() + netMs);
+                  const newDeadline = new Date(deadline.getTime() + netMs);
                   await tx.taskCycle.update({
                     where: { id: cycle.id },
-                    data: { executionDeadlineAt: newDeadline, deadlineAt: newDeadline },
+                    data: cycle.deadlinePolicy === 'LEGACY_CALENDAR'
+                      ? { deadlineAt: newDeadline, ...(cycle.executionDeadlineAt && { executionDeadlineAt: newDeadline }) }
+                      : { executionDeadlineAt: newDeadline },
                   });
-                  if (cycle.assignments[0]?.id) {
-                    await tx.taskAssignment.update({
-                      where: { id: cycle.assignments[0].id },
-                      data: { deadlineAt: newDeadline },
-                    });
-                  }
                   await tx.deadlineChange.create({
                     data: {
                       id: randomUUID(),
                       cycleId: cycle.id,
-                      oldDeadlineAt: cycle.executionDeadlineAt,
+                      oldDeadlineAt: deadline,
                       newDeadlineAt: newDeadline,
-                      kind: 'DILIGENCE_SUSPENSION',
+                      kind: 'ADMINISTRATIVE',
                       reason: `Suspensão de prazo durante diligência ${current.ordinal ?? ''}`.trim(),
                       changedById: actor.userId,
                     },

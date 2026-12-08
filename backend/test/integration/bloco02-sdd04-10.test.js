@@ -10,7 +10,7 @@ import { createReminderScheduler } from '../../src/modules/outbox/outbox.schedul
 import { createEmailSender } from '../../src/modules/outbox/outbox.sender.js';
 import { createOutboxService } from '../../src/modules/outbox/outbox.service.js';
 
-describe('Bloco 02 — SDDs 04 a 10 no MariaDB real (21 migrações)', { skip: process.env.RUN_DATABASE_INTEGRATION !== '1' }, () => {
+describe('Bloco 02 — SDDs 04 a 10 no MariaDB real com M22', { skip: process.env.RUN_DATABASE_INTEGRATION !== '1' }, () => {
   let prisma;
   let app;
   let data;
@@ -28,10 +28,10 @@ describe('Bloco 02 — SDDs 04 a 10 no MariaDB real (21 migrações)', { skip: p
     return body === undefined ? req : req.send(body);
   };
 
-  async function createProcessTask(actionId) {
+  async function createAcceptedTask(actionId) {
     const created = await call('secretary', 'post', '/tasks', runningTaskInput(data.team.id, data.users.technician.id, {
       title: `Processo HML02 ${data.run} ${randomUUID().slice(0, 8)}`,
-      process: { actionId, validityEndsAt: new Date(Date.now() + 864000000).toISOString() },
+      ...(actionId ? { process: { actionId, validityEndsAt: new Date(Date.now() + 864000000).toISOString() } } : {}),
     }));
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const taskId = created.body.data.task.id;
@@ -120,6 +120,33 @@ describe('Bloco 02 — SDDs 04 a 10 no MariaDB real (21 migrações)', { skip: p
     assert.equal(auditCount, 6);
   });
 
+  it('abre e responde diligência sem classificação e retoma o prazo do ciclo', async () => {
+    const taskId = await createAcceptedTask();
+    assert.equal(await prisma.taskProcessBinding.findUnique({ where: { taskId } }), null);
+    const currentCycle = async () => (await call('manager', 'get', '/tasks/' + taskId)).body.data.task.cycle;
+    const initial = await currentCycle();
+    const path = '/tasks/' + taskId + '/diligences';
+    const details = 'Diligência operacional sem vínculo normativo.';
+    const draft = await call('technician', 'post', path, {
+      expectedVersion: initial.version, details, recipientType: 'INTERNAL',
+      recipientId: data.users.technician.id, recipientName: data.users.technician.name,
+    });
+    assert.equal(draft.status, 201);
+    const rule = await prisma.taskDiligence.findUniqueOrThrow({ where: { id: draft.body.data.id } });
+    assert.equal(rule.ruleVersionId, null);
+    assert.equal(rule.days, 7);
+    assert.equal(rule.unit, 'BUSINESS_DAYS');
+    const events = path + '/' + draft.body.data.id + '/events';
+    const event = { expectedVersion: initial.version, details, officialReference: 'IT-DIL-UNIVERSAL' };
+    assert.equal((await call('manager', 'post', events, { ...event, kind: 'SEND' })).status, 200);
+    assert.equal((await call('manager', 'get', path)).body.data.balance.suspended, true);
+    await wait(25);
+    assert.equal((await call('technician', 'post', events, { ...event, kind: 'RESPOND' })).status, 200);
+    assert.equal((await call('manager', 'get', path)).body.data.balance.suspended, false);
+    assert.ok(Date.parse((await currentCycle()).executionDeadlineAt) > Date.parse(initial.executionDeadlineAt));
+    assert.equal((await call('manager', 'post', events, { ...event, kind: 'CLOSE_MET' })).status, 200);
+  });
+
   it('SDD-HML-05: catálogo processual, versão fictícia futura, preservação de vínculo e bloqueio normativo', async () => {
     const cat = await call('secretary', 'post', '/process-catalog/categories', { name: `Cat HML02 ${data.run}` });
     assert.equal(cat.status, 201);
@@ -164,7 +191,7 @@ describe('Bloco 02 — SDDs 04 a 10 no MariaDB real (21 migrações)', { skip: p
     })).status, 200);
     await wait(Math.max(0, effectiveFrom.getTime() - Date.now()) + 150);
 
-    processTaskId = await createProcessTask(processActionId);
+    processTaskId = await createAcceptedTask(processActionId);
     const next = await call('secretary', 'post', '/process-catalog/versions', { ...rule, analysisDays: 18, steps: [] });
     assert.equal(next.status, 201);
     assert.equal(next.body.data.revision, draft.body.data.revision + 1);
@@ -306,7 +333,7 @@ describe('Bloco 02 — SDDs 04 a 10 no MariaDB real (21 migrações)', { skip: p
     assert.equal(afterBinding.originalDeadlineAt.toISOString(), origBinding.originalDeadlineAt.toISOString());
 
     // Devolução aprovada sobreposta ao afastamento
-    const retTaskId = await createProcessTask(processActionId);
+    const retTaskId = await createAcceptedTask(processActionId);
     const retBefore = (await call('manager', 'get', `/tasks/${retTaskId}/diligences`)).body.data;
     const retLeave = await call('manager', 'post', `/tasks/${retTaskId}/administrative-leaves`, {
       expectedVersion: retBefore.version, type: 'VACATION', reference: 'IT-RET',
@@ -356,7 +383,7 @@ describe('Bloco 02 — SDDs 04 a 10 no MariaDB real (21 migrações)', { skip: p
     });
 
     // HML-09 + HML-10: diligências vencidas (intermediária e última), deduplicação, descarte obsoleto e indicadores no Kanban/Dashboard
-    const escTaskId = await createProcessTask(processActionId);
+    const escTaskId = await createAcceptedTask(processActionId);
     const escPath = `/tasks/${escTaskId}/diligences`;
     const delibCreated = await call('technician', 'post', `/tasks/${escTaskId}/deliberations`, {
       expectedVersion: (await call('manager', 'get', escPath)).body.data.version,

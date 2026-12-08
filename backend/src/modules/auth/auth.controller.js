@@ -19,7 +19,7 @@ const sendSession = (response, session, config) => {
       expiresIn: session.expiresIn,
       timing: session.timing,
       user: session.user,
-      features: featureFlags(config),
+      features: featureFlags(config, session.user?.id),
     },
   });
 };
@@ -49,7 +49,7 @@ export const createAuthController = ({ service, config }) => ({
   },
 
   me: async (request, response) => {
-    response.status(200).json({ data: { user: presentUser(request.auth.user), features: featureFlags(config) } });
+    response.status(200).json({ data: { user: presentUser(request.auth.user), features: featureFlags(config, request.auth.userId) } });
   },
 
   forgotPassword: async (request, response) => {

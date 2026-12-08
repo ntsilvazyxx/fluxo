@@ -14,7 +14,7 @@ type AvailableRuleSet = {
   suspendOnDispatch: boolean; timeoutPolicy: string; isDefault: boolean; steps: RuleStep[];
 };
 type View = {
-  applicable: boolean; items: Diligence[]; canDraft?: boolean; canWork?: boolean; canManage?: boolean;
+  applicable: boolean; items: Diligence[]; canDraft?: boolean; canSend?: boolean; canWork?: boolean; canManage?: boolean;
   recipients?: { id: string; name: string }[];
   max?: number; used?: number; version?: number; originalDeadlineAt?: string; validityEndsAt?: string;
   validity?: { manifestationDeadline: string; risk: boolean; expired: boolean };
@@ -36,7 +36,8 @@ const labels: Record<string, string> = {
 };
 
 function actions(item: Diligence, data: View) {
-  if (!item.current || !data.canWork) return [];
+  if (!item.current || (!data.canWork && !data.canSend)) return [];
+  if (!data.canWork) return item.status === 'DRAFT' ? ['SEND'] : [];
   const options: string[] = [];
   if (item.status === 'DRAFT' && data.canManage) options.push('SEND');
   if (item.status === 'SENT') options.push('RECEIVE');

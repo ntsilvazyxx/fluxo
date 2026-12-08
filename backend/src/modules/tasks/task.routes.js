@@ -14,7 +14,7 @@ import { assignTaskSchema, assignmentActionSchema, cancelTaskSchema, completeTas
 
 const authenticated = (router, prisma, config) => router.use(authenticate({ prisma, config }));
 const adminTaskCreation = (config) => (request, _response, next) => {
-  if (request.auth?.roleCode === 'ADMIN_MASTER' && !canAdminCreateTask(config)) {
+  if (request.auth?.roleCode === 'ADMIN_MASTER' && !canAdminCreateTask(config, request.auth.userId)) {
     next(new AppError(403, 'ADMIN_TASK_CREATION_DISABLED', 'A criação de tarefas pelo ADMIN MASTER está desabilitada neste ambiente.'));
     return;
   }

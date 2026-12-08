@@ -88,6 +88,7 @@ export const env = Object.freeze({
     10,
   ),
   cookieSecure: process.env.COOKIE_SECURE === '1',
+  hmlTaskOperatorId: process.env.HML_TASK_OPERATOR_ID?.trim(),
   adminTaskCreationEnabled: process.env.ADMIN_TASK_CREATION_ENABLED === '1',
   imageStoragePath:
     (hml ? hmlStoragePath('images') : process.env.IMAGE_STORAGE_PATH) ??
