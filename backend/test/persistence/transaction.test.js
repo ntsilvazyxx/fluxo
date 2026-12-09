@@ -54,6 +54,12 @@ describe('transações críticas', () => {
   it('reconhece códigos MySQL transitórios e documenta a ordem de locks', () => {
     assert.equal(isRetryableTransactionError({ errno: 1213 }), true);
     assert.equal(isRetryableTransactionError({ errno: 1205 }), true);
+    assert.equal(isRetryableTransactionError({
+      code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '1213' } } },
+    }), true);
+    assert.equal(isRetryableTransactionError({
+      code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '1452' } } },
+    }), false);
     assert.deepEqual(LOCK_ORDER, [
       'root-task',
       'subtasks-by-id',

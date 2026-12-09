@@ -35,6 +35,9 @@ export const createOutboxWorker = ({ prisma, emailSender, config, reminderSchedu
     if (!await canWork()) return;
     await recover();
     if (scheduleReminders && await canWork()) await reminderScheduler.scheduleDeadlineReminders();
+    if (scheduleReminders && await canWork() && reminderScheduler.scheduleDiligenceReminders) {
+      await reminderScheduler.scheduleDiligenceReminders();
+    }
     while (await canWork() && await processOne()) { /* Continue draining eligible events. */ }
   };
 

@@ -1,0 +1,15 @@
+# Preserve the bytes used by the approved migration checksums.
+/backend/prisma/migrations/*/migration.sql text eol=crlf
+/backend/prisma/migrations/20261203150000_task_links/migration.sql text eol=lf
+/backend/prisma/migrations/20261204130000_task_deliberations/migration.sql text eol=lf
+/backend/prisma/migrations/20261204131000_administrative_catalog/migration.sql text eol=lf
+/backend/prisma/migrations/20261204132000_task_process_binding/migration.sql text eol=lf
+/backend/prisma/migrations/20261204133000_task_diligences/migration.sql text eol=lf
+/backend/prisma/migrations/20261204134000_administrative_leaves/migration.sql text eol=lf
+/backend/prisma/hml-pending/*/migration.sql text eol=lf
+/backend/prisma/hml-candidates/*/migration.sql text eol=lf
+/backend/prisma/hml-candidates/20261204135000_task_administrative_manifestations/migration.sql text eol=crlf
+/scripts/hml-migration-manifest*.json text eol=lf
+/scripts/hml-migration-manifest-BLOCO02-executor.json text eol=crlf
+/scripts/hml-audit-repair.mjs text eol=lf
+/scripts/original-m22-3306.mjs text eol=lf

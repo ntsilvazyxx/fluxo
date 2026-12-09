@@ -19,4 +19,14 @@ playwright-report/
 test-results/
 banco/
 scratch/
+*.sql
+!/backend/prisma/migrations/*/migration.sql
+!/backend/prisma/hml-candidates/*/migration.sql
+!/backend/prisma/hml-pending/*/migration.sql
+*.sql.*
+*.dump
+*.pem
+*.key
+*.pfx
+*.p12
 

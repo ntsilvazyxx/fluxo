@@ -1,6 +1,6 @@
 import { factories } from '../../testing/integration/fixtures.js';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import request from 'supertest';
 import { createIntegrationApp as createApp } from '../../testing/integration/context.js';
@@ -8,7 +8,7 @@ import { createIntegrationPrisma as createPrismaClient } from '../../testing/int
 import { hashPassword } from '../../src/shared/security/password.js';
 
 const suite = process.env.RUN_DATABASE_INTEGRATION === '1' ? describe : describe.skip;
-const password = 'Senha-Forte-2026';
+const password = randomBytes(24).toString('base64url');
 const config = {
   corsOrigins: ['http://localhost:5173'], jwtAccessSecret: 'integration-secret-at-least-thirty-two-characters',
   accessTokenTtlSeconds: 900, refreshTokenTtlDays: 1, passwordResetTtlMinutes: 30,
@@ -44,12 +44,21 @@ suite('subtarefas, ciclos, reabertura e restauração no MariaDB real', () => {
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
     return accepted.body.data.task;
   };
-  const createSubtask = async (parent, key = randomUUID()) => request(app)
-    .post(`/api/v1/tasks/${parent.id}/subtasks`).set(headers(managerToken, key)).send({
-      title: `Subtarefa ${randomUUID()}`, description: 'Execução independente vinculada ao ciclo principal',
-      priority: 'NORMAL', userId: technician.id,
-      deadlineAt: new Date(Date.now() + 2 * 86_400_000).toISOString(), expectedVersion: parent.cycle.version,
+  const seedSubtask = async (parent) => factories(prisma).legacyTask({
+    teamId: team.id, authorId: manager.id, parentCycleId: parent.cycle.id,
+    deadlineAt: new Date(Date.now() + 2 * 86_400_000),
+  });
+  const assignSubtask = (task, key = randomUUID()) => request(app)
+    .post('/api/v1/tasks/' + task.id + '/assignments').set(headers(managerToken, key)).send({
+      userId: technician.id, expectedVersion: task.cycle.version,
+      acceptanceDurationMinutes: 60, executionDurationMinutes: 1440,
     });
+  const prepareSubtask = async (parent) => {
+    const seeded = await seedSubtask(parent);
+    const assigned = await assignSubtask(seeded);
+    assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
+    return assigned.body.data.task;
+  };
 
   before(async () => {
     prisma = await createPrismaClient(process.env.TEST_DATABASE_URL, { connectionLimit: 20 });
@@ -78,14 +87,12 @@ suite('subtarefas, ciclos, reabertura e restauração no MariaDB real', () => {
 
   after(async () => prisma.$disconnect());
 
-  it('cria subtarefa atribuída e reutiliza aceite e conclusão', async () => {
+  it('atribui subtarefa histórica e reutiliza aceite e conclusão', async () => {
     const parent = await createMain();
-    const created = await createSubtask(parent);
-    assert.equal(created.status, 201, JSON.stringify(created.body));
-    let subtask = created.body.data.subtask;
+    let subtask = await prepareSubtask(parent);
     assert.equal(subtask.parentCycleId, parent.cycle.id);
     assert.equal(subtask.cycle.status, 'AWAITING_ACCEPTANCE');
-    const accepted = await request(app).post(`/api/v1/assignments/${subtask.cycle.assignment.id}/accept`).set(headers(technicianToken)).send({ expectedVersion: 0 });
+    const accepted = await request(app).post(`/api/v1/assignments/${subtask.cycle.assignment.id}/accept`).set(headers(technicianToken)).send({ expectedVersion: subtask.cycle.version });
     assert.equal(accepted.status, 200);
     subtask = accepted.body.data.task;
     const completed = await request(app).post(`/api/v1/tasks/${subtask.id}/complete`).set(headers(technicianToken)).send({ expectedVersion: subtask.cycle.version, completionText: 'Resultado completo da subtarefa entregue' });
@@ -95,29 +102,28 @@ suite('subtarefas, ciclos, reabertura e restauração no MariaDB real', () => {
 
   it('bloqueia subtarefa de segundo nível', async () => {
     const parent = await createMain();
-    const subtask = (await createSubtask(parent)).body.data.subtask;
-    const nested = await request(app).post(`/api/v1/tasks/${subtask.id}/subtasks`).set(headers(managerToken)).send({
-      title: 'Segundo nível proibido', description: 'Esta operação deve ser recusada pelo serviço', priority: 'NORMAL',
-      userId: technician.id, deadlineAt: new Date(Date.now() + 86_400_000).toISOString(), expectedVersion: subtask.cycle.version,
-    });
-    assert.equal(nested.status, 422);
-    assert.equal(nested.body.error.code, 'NESTED_SUBTASK_NOT_ALLOWED');
+    const subtask = await prepareSubtask(parent);
+    const nested = await request(app).post('/api/v1/tasks/' + subtask.id + '/subtasks').set(headers(managerToken)).send({});
+    assert.equal(nested.status, 410);
+    assert.equal(nested.body.error.code, 'SUBTASK_CREATION_RETIRED');
+    await assert.rejects(() => seedSubtask(subtask), /A subtask cannot have its own subtask/);
   });
 
-  it('bloqueia conclusão da principal enquanto há subtarefa ativa', async () => {
+  it('conclui a principal e preserva a subtarefa histórica ativa', async () => {
     let parent = await createMain({ start: true });
-    assert.equal((await createSubtask(parent)).status, 201);
+    const child = await prepareSubtask(parent);
     parent = await detail(parent.id);
     const completed = await request(app).post(`/api/v1/tasks/${parent.id}/complete`).set(headers(technicianToken)).send({
-      expectedVersion: parent.cycle.version, completionText: 'Tentativa de concluir com subtarefa ainda aberta',
+      expectedVersion: parent.cycle.version, completionText: 'Entrega da principal preserva a subtarefa histórica',
     });
-    assert.equal(completed.status, 422);
-    assert.equal(completed.body.error.code, 'OPEN_SUBTASKS');
+    assert.equal(completed.status, 200);
+    assert.equal(completed.body.data.task.cycle.status, 'COMPLETED');
+    assert.equal((await detail(child.id)).cycle.status, 'AWAITING_ACCEPTANCE');
   });
 
   it('mantém consistência no cancelamento simultâneo da principal e subtarefa', async () => {
     let parent = await createMain({ start: true });
-    const subtask = (await createSubtask(parent)).body.data.subtask;
+    const subtask = await prepareSubtask(parent);
     parent = await detail(parent.id);
     const parentCancel = request(app).post(`/api/v1/tasks/${parent.id}/cancel`).set(headers(managerToken)).send({ expectedVersion: parent.cycle.version, reason: 'Cancelamento atômico da execução principal' });
     const childCancel = request(app).post(`/api/v1/tasks/${subtask.id}/cancel`).set(headers(managerToken)).send({ expectedVersion: subtask.cycle.version, reason: 'Cancelamento concorrente da subtarefa vinculada' });
@@ -161,7 +167,7 @@ suite('subtarefas, ciclos, reabertura e restauração no MariaDB real', () => {
 
   it('não reabre automaticamente subtarefas do ciclo anterior', async () => {
     let parent = await createMain({ start: true });
-    let subtask = (await createSubtask(parent)).body.data.subtask;
+    let subtask = await prepareSubtask(parent);
     subtask = (await request(app).post(`/api/v1/assignments/${subtask.cycle.assignment.id}/accept`).set(headers(technicianToken)).send({ expectedVersion: subtask.cycle.version })).body.data.task;
     assert.equal((await request(app).post(`/api/v1/tasks/${subtask.id}/complete`).set(headers(technicianToken)).send({ expectedVersion: subtask.cycle.version, completionText: 'Subtarefa encerrada no ciclo original' })).status, 200);
     parent = await detail(parent.id);
@@ -177,20 +183,22 @@ suite('subtarefas, ciclos, reabertura e restauração no MariaDB real', () => {
 
   it('isola subtarefas entre equipes e bloqueia manipulação de IDs', async () => {
     const parent = await createMain();
-    const subtask = (await createSubtask(parent)).body.data.subtask;
+    const subtask = await prepareSubtask(parent);
     assert.equal((await request(app).get(`/api/v1/tasks/${subtask.id}`).set('authorization', `Bearer ${outsiderToken}`)).status, 404);
     assert.equal((await request(app).get(`/api/v1/tasks/${parent.id}/subtasks`).set('authorization', `Bearer ${outsiderToken}`)).status, 404);
     const tampered = await request(app).post(`/api/v1/tasks/${parent.id}/subtasks`).set(headers(outsiderToken)).send({
       title: 'Subtarefa indevida', description: 'Tentativa fora da equipe autorizada', priority: 'LOW', userId: technician.id,
       deadlineAt: new Date(Date.now() + 86_400_000).toISOString(), expectedVersion: 1,
     });
-    assert.equal(tampered.status, 404);
+    assert.equal(tampered.status, 410);
+    assert.equal(tampered.body.error.code, 'SUBTASK_CREATION_RETIRED');
+    assert.equal(await prisma.task.count({ where: { parentCycleId: parent.cycle.id } }), 1);
   });
 
   it('reutiliza devolução e prorrogação na subtarefa', async () => {
     const parent = await createMain();
-    let subtask = (await createSubtask(parent)).body.data.subtask;
-    subtask = (await request(app).post(`/api/v1/assignments/${subtask.cycle.assignment.id}/accept`).set(headers(technicianToken)).send({ expectedVersion: 0 })).body.data.task;
+    let subtask = await prepareSubtask(parent);
+    subtask = (await request(app).post(`/api/v1/assignments/${subtask.cycle.assignment.id}/accept`).set(headers(technicianToken)).send({ expectedVersion: subtask.cycle.version })).body.data.task;
     const extension = await request(app).post(`/api/v1/tasks/${subtask.id}/requests`).set(headers(technicianToken)).send({
       type: 'EXTENSION', reason: 'Necessidade de prazo adicional para concluir a subtarefa',
       proposedDeadlineAt: new Date(Date.now() + 6 * 86_400_000).toISOString(), expectedVersion: subtask.cycle.version,
@@ -208,21 +216,23 @@ suite('subtarefas, ciclos, reabertura e restauração no MariaDB real', () => {
     assert.equal((await detail(subtask.id)).cycle.status, 'IN_PROGRESS');
   });
 
-  it('mantém criação de subtarefa idempotente', async () => {
+  it('mantém a rota descontinuada sem efeitos e repete a atribuição histórica de forma idempotente', async () => {
     const parent = await createMain();
     const key = randomUUID();
-    const payload = {
-      title: 'Subtarefa idempotente', description: 'O mesmo payload deve produzir a mesma subtarefa',
-      priority: 'NORMAL', userId: technician.id,
-      deadlineAt: new Date(Date.now() + 2 * 86_400_000).toISOString(), expectedVersion: parent.cycle.version,
-    };
-    const make = () => request(app).post(`/api/v1/tasks/${parent.id}/subtasks`).set(headers(managerToken, key)).send(payload);
-    const first = await make();
-    const second = await make();
-    assert.equal(first.status, 201);
-    assert.equal(second.status, 201);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const retired = await request(app).post('/api/v1/tasks/' + parent.id + '/subtasks').set(headers(managerToken, key)).send({});
+      assert.equal(retired.status, 410);
+      assert.equal(retired.body.error.code, 'SUBTASK_CREATION_RETIRED');
+    }
+    assert.equal(await prisma.task.count({ where: { parentCycleId: parent.cycle.id } }), 0);
+    const task = await seedSubtask(parent);
+    const assignmentKey = randomUUID();
+    const first = await assignSubtask(task, assignmentKey);
+    const second = await assignSubtask(task, assignmentKey);
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
     assert.equal(second.headers['idempotency-replayed'], 'true');
-    assert.equal(first.body.data.subtask.id, second.body.data.subtask.id);
-    assert.equal(await prisma.task.count({ where: { parentCycleId: parent.cycle.id } }), 1);
+    assert.equal(first.body.data.task.cycle.assignment.id, second.body.data.task.cycle.assignment.id);
+    assert.equal(await prisma.taskAssignment.count({ where: { cycleId: task.cycle.id } }), 1);
   });
 });

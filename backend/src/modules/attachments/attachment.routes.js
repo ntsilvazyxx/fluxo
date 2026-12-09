@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { canAdminCreateTask } from '../../config/features.js';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -20,12 +21,24 @@ export const createAttachmentRouter = ({ prisma, config, taskFiles, receiveTaskF
   const router = Router();
   const service = createAttachmentService({ prisma, taskFiles });
   router.use(authenticate({ prisma, config }));
-  router.post('/staged', receiveTaskFile({
+  router.get('/config', (_req, res) => res.json({ data: { maxBytes: config.attachmentTechnicalMaxBytes } }));
+  router.post('/staged', (req, _res, next) => {
+    if (!['SECRETARY', 'MANAGER', 'TECHNICIAN'].includes(req.auth.roleCode) &&
+        !(req.auth.roleCode === 'ADMIN_MASTER' && canAdminCreateTask(config, req.auth.userId))) {
+      return next(new AppError(403, 'ATTACHMENT_UPLOAD_FORBIDDEN', 'Sem permissão para enviar anexos.'));
+    }
+    next();
+  }, receiveTaskFile({
     field: 'attachment', maxBytes: config.attachmentTechnicalMaxBytes,
     fields: 0, inspector: inspectAttachment, stageAttachment: true,
   }, (_req, res, upload) => {
     res.status(201).json({ data: { id: upload.id, originalName: upload.originalName, mimeType: upload.mimeType, sizeBytes: Number(upload.sizeBytes), expiresAt: upload.expiresAt } });
-  }));
+  }), (error, _req, _res, next) => {
+    if (error instanceof AppError && error.code === 'TASK_FILE_SCAN_UNAVAILABLE') {
+      return next(new AppError(503, 'ATTACHMENT_SCANNER_UNAVAILABLE', 'Scanner de segurança indisponível.'));
+    }
+    next(error);
+  });
   router.delete('/staged/:id', validate(fileIdSchema), asyncHandler(async (req, res) => {
     if (!await taskFiles.discard(req.validated.params.id, { owner: req.auth.userId })) {
       throw new AppError(404, 'ATTACHMENT_NOT_FOUND', 'Anexo não encontrado.');
@@ -61,13 +74,13 @@ export const createAttachmentRouter = ({ prisma, config, taskFiles, receiveTaskF
     res.status(201).json({ data: { attachments: claims.map((file) => ({ id: file.id, originalName: file.originalName, mimeType: file.mimeType, sizeBytes: Number(file.sizeBytes), origin: file.origin })) } });
   }));
   router.get('/tasks/:id', asyncHandler(async (req, res) => res.json({ data: { attachments: await service.list(req.auth, req.params.id) } })));
-  router.get('/:id/content', asyncHandler(async (req, res) => {
-    const { attachment, stream } = await service.content(req.auth, req.params.id);
+  router.get('/:id/content', validate(fileIdSchema), asyncHandler(async (req, res) => {
+    const { attachment, stream } = await service.content(req.auth, req.validated.params.id);
     res.type(attachment.mimeType);
     res.setHeader('content-disposition', `attachment; filename="${encodeURIComponent(attachment.originalName)}"`);
     res.set({ 'Content-Length': String(attachment.sizeBytes), 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
     await pipeline(stream, res);
   }));
-  router.delete('/:id', asyncHandler(async (req, res) => res.json({ data: await service.remove(req, req.params.id) })));
+  router.delete('/:id', validate(fileIdSchema), asyncHandler(async (req, res) => res.json({ data: await service.remove(req, req.validated.params.id) })));
   return router;
 };

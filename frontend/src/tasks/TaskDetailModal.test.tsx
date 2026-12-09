@@ -128,7 +128,8 @@ describe('Modal de Detalhes da Tarefa (TaskDetailModal)', () => {
           json: async () => ({ data: { attachments: [] } }),
         };
       }
-      if (path === '/users') {
+      if (path.endsWith('/links')) return { ok: true, json: async () => ({ data: { available: false, canManage: false, links: [] } }) };
+      if (path.startsWith('/tasks/eligible-assignees?')) {
         return {
           ok: true,
           json: async () => ({ data: { users: [] } }),

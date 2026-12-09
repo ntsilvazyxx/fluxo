@@ -1,0 +1,31 @@
+{
+  "version": "M22-20261207",
+  "baseline": {
+    "migrations": 21,
+    "previousExecutorVersion": "B-1.2.1",
+    "previousStructureSha256": "64263e75f525d2fda5df3da52db4f2206be6f74a461ca582bd265dc46f6bef2b"
+  },
+  "migration": {
+    "name": "20261207150000_universal_diligence_rule_sets",
+    "sha256": "b16fd983f9f3825f98df773041eb86e1b06a89fe2a6cfccb0ba971fab06610d0",
+    "createTables": [
+      "diligence_rule_sets",
+      "diligence_rule_steps"
+    ],
+    "alterTables": [
+      "task_cycles",
+      "task_diligences"
+    ],
+    "nonDestructive": true,
+    "defaultSeed": {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "code": "OPERATIONAL_DEFAULT",
+      "maxDiligences": 3,
+      "steps": [
+        { "position": 1, "days": 7, "unit": "BUSINESS_DAYS" },
+        { "position": 2, "days": 5, "unit": "BUSINESS_DAYS" },
+        { "position": 3, "days": 3, "unit": "BUSINESS_DAYS" }
+      ]
+    }
+  }
+}

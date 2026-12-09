@@ -26,6 +26,24 @@ export const sigadocLinkSchema = z
     }
   }, 'O link do processo SIGADOC deve ser uma URL válida com protocolo HTTP ou HTTPS.');
 
+const taskLinkUrl = z.string().trim().max(2048).refine((value) => {
+  if (!/^https?:\/\/[^\s]+$/i.test(value) || value.includes('\\') || [...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) return false;
+  try {
+    const url = new URL(value);
+    return Boolean(url.hostname) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}, 'Informe uma URL HTTP ou HTTPS válida.');
+
+export const taskLinksWriteSchema = (method) => z.object({
+  params: z.object({ id: uuid, ...(method !== 'POST' ? { linkId: uuid } : {}) }),
+  body: z.object({
+    ...(method !== 'DELETE' ? { url: taskLinkUrl } : {}),
+    reason: reason.optional(),
+  }),
+});
+
 export const listTasksSchema = z.object({
   body: empty,
   params: empty,
@@ -88,6 +106,8 @@ export const createTaskSchema = z.object({
       priority: priorities.default('NORMAL'),
       acceptanceDurationMinutes: z.coerce.number().pipe(acceptanceMinutes),
       executionDurationMinutes: z.coerce.number().pipe(executionMinutes),
+      process: z.object({ actionId: uuid, validityEndsAt: z.iso.datetime().optional() }).optional(),
+      links: z.array(taskLinkUrl).max(50).optional(),
       initialAttachmentIds: z.array(uuid).max(1000).default([]),
       reason: reason.optional(),
       sigadocProcessNumber: sigadocNumberSchema.optional().nullable(),

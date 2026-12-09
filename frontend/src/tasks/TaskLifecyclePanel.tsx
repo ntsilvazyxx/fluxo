@@ -75,7 +75,10 @@ export function TaskLifecyclePanel({ task, cycle, canManage, busy, mutate }: any
 
 function CycleCard({ cycle, isCurrent }: { cycle: any; isCurrent?: boolean }) {
   if (!cycle) return null;
-  const responsible = cycle.assignments?.at(-1)?.user?.name ?? 'Sem responsável';
+  const assignment = isCurrent
+    ? cycle.assignment ?? cycle.assignments?.find((item: any) => !item.endedAt)
+    : cycle.assignments?.at(-1);
+  const responsible = assignment?.user?.name ?? 'Sem responsável';
   return (
     <article
       className={`rounded-lg border p-2.5 sm:p-3 text-xs ${

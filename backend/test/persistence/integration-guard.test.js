@@ -3,13 +3,42 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { it } from 'node:test';
-import { expectedMigrations, openGuardedIntegration, validateIntegrationEnvironment, selectedIntegrationDatabase, writableIntegrationDatabase, INTEGRATION_DATABASES, MIGRATION_NAMES } from '../../scripts/integration-guard.js';
+import { expectedMigrations, openGuardedIntegration, validateIntegrationEnvironment, selectedIntegrationDatabase, writableIntegrationDatabase, INTEGRATION_DATABASES, ISOLATED_TEST_V22_DATABASE, MIGRATION_NAMES } from '../../scripts/integration-guard.js';
 import { createIntegrationApp, createIntegrationPrisma, integrationConfig } from '../../testing/integration/context.js';
 const url = 'mysql://synthetic_guard@127.0.0.1:3306/seaf_gestao_integration_2';
 const environment = { RUN_DATABASE_INTEGRATION: '1', INTEGRATION_DATABASE_NAME: 'seaf_gestao_integration_2', DATABASE_URL: url, TEST_DATABASE_URL: url };
 const migrations = expectedMigrations();
 const deniedProbe = async () => { throw Object.assign(new Error('access denied'), { errno: 1044 }); };
 const guarded = (options) => openGuardedIntegration({ probeDatabase: deniedProbe, ...options });
+const v22Url = 'mysql://seaf_v22_run@127.0.0.1:3313/seaf_gestao_test_v22';
+const v22Environment = {
+  RUN_DATABASE_INTEGRATION: '1', INTEGRATION_DATABASE_NAME: ISOLATED_TEST_V22_DATABASE,
+  DATABASE_URL: v22Url, TEST_DATABASE_URL: v22Url, DB_TRANSPORT: 'tls',
+};
+
+it('fixa a campanha V22 na porta isolada com TLS e conta dedicada', () => {
+  assert.equal(validateIntegrationEnvironment(v22Environment), v22Url);
+  for (const target of [
+    v22Url.replace(':3313', ':3306'),
+    v22Url.replace('seaf_v22_run', 'root'),
+    v22Url.replace('seaf_gestao_test_v22', 'seaf_gestao_functional'),
+  ]) {
+    assert.throws(() => validateIntegrationEnvironment({ ...v22Environment, DATABASE_URL: target, TEST_DATABASE_URL: target }));
+  }
+  assert.throws(() => validateIntegrationEnvironment({ ...v22Environment, DB_TRANSPORT: 'loopback' }));
+});
+
+it('desconecta a campanha V22 diante de identidade divergente antes de consultar dados', async () => {
+  const server = {
+    db: ISOLATED_TEST_V22_DATABASE, version: '10.11.16-MariaDB', port: 3313, principal: 'seaf_v22_run@127.0.0.1',
+    serverId: 1, bindAddress: '127.0.0.1', datadir: 'C:\\xampp\\mysql\\data\\',
+  };
+  const client = fake({ server });
+  await assert.rejects(guarded({ environment: v22Environment, connect: async () => client }), /destino, versão ou conta/);
+  assert.equal(client.disconnected, true);
+  assert.equal(client.queries.length, 1);
+});
+
 function fake({ server, history, grants, databases } = {}) {
   let disconnected = false; const queries = [];
   return { queries, get disconnected() { return disconnected; }, async $disconnect() { disconnected = true; },

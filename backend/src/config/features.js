@@ -2,6 +2,10 @@ const isNonProduction = (config) => (config?.nodeEnv ?? 'production') !== 'produ
 
 // The ADMIN MASTER remains a technical administration profile. Task creation is
 // an explicit, non-production-only exception and stays disabled by default.
-export const canAdminCreateTask = (config) => config?.adminTaskCreationEnabled === true && isNonProduction(config);
+export const hasHmlTaskOperatorException = (config, userId) =>
+  config?.hml === true && isNonProduction(config) && Boolean(userId) && config.hmlTaskOperatorId === userId;
 
-export const featureFlags = (config) => ({ adminTaskCreation: canAdminCreateTask(config) });
+export const canAdminCreateTask = (config, userId) => isNonProduction(config) &&
+  (config?.adminTaskCreationEnabled === true || hasHmlTaskOperatorException(config, userId));
+
+export const featureFlags = (config, userId) => ({ adminTaskCreation: canAdminCreateTask(config, userId) });

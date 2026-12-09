@@ -3,7 +3,7 @@ import { authenticate } from '../../middlewares/authenticate.js';
 import { requireRoles } from '../../middlewares/authorize.js';
 import { validate } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../shared/http/async-handler.js';
-import { clearRefreshCookieOptions, REFRESH_COOKIE_NAME } from '../../shared/security/cookies.js';
+import { clearRefreshCookieOptions, refreshCookieName } from '../../shared/security/cookies.js';
 import { createTeamService } from './team.service.js';
 import { createTeamSchema, teamIdSchema, teamUserSchema, updateTeamSchema } from './team.schemas.js';
 
@@ -17,7 +17,7 @@ export const createTeamRouter = ({ prisma, config }) => {
   router.post('/:id/deactivate', edit, validate(teamIdSchema), asyncHandler(async (req, res) => res.json({ data: { team: await service.deactivate(req, req.validated.params.id) } })));
   const clearOwnRefreshCookie = (req, res, userId) => {
     if (userId === req.auth.userId) {
-      res.clearCookie(REFRESH_COOKIE_NAME, clearRefreshCookieOptions(config));
+      res.clearCookie(refreshCookieName(config), clearRefreshCookieOptions(config));
     }
   };
   for (const [path, kind] of [['members', 'member'], ['managers', 'manager']]) {

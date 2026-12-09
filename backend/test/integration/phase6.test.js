@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import { factories } from '../../testing/integration/fixtures.js';
 import { after, before, describe, it } from 'node:test';
 import request from 'supertest';
 
 import { createIntegrationApp as createApp } from '../../testing/integration/context.js';
 import { createIntegrationPrisma as createPrismaClient } from '../../testing/integration/context.js';
-import { createFileImageStorage } from '../../src/modules/images/image.storage.js';
+import { createTaskFileScanner } from '../../src/modules/attachments/task-file-scanner.js';
 import { hashPassword } from '../../src/shared/security/password.js';
 
 const suite = process.env.RUN_DATABASE_INTEGRATION === '1' ? describe : describe.skip;
-const password = 'Senha-Forte-2026';
+const password = randomBytes(24).toString('base64url');
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
   'base64',
@@ -32,7 +31,6 @@ suite('Fase 6 - imagens protegidas no MariaDB real', () => {
   let prisma;
   let app;
   let storage;
-  let storageRoot;
   let roles;
   let manager;
   let technician;
@@ -41,6 +39,21 @@ suite('Fase 6 - imagens protegidas no MariaDB real', () => {
   let managerToken;
   let technicianToken;
   let otherToken;
+  const pendingCleanup = new Set();
+
+  function createImageApp(options) {
+    const application = createApp(options);
+    const { taskFiles } = application.locals;
+    const discard = taskFiles.discard;
+    taskFiles.discard = (...args) => {
+      const cleanup = discard(...args);
+      pendingCleanup.add(cleanup);
+      const settled = () => pendingCleanup.delete(cleanup);
+      cleanup.then(settled, settled);
+      return cleanup;
+    };
+    return application;
+  }
 
   const user = async (role, name) => prisma.user.create({
     data: {
@@ -76,7 +89,7 @@ suite('Fase 6 - imagens protegidas no MariaDB real', () => {
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
     return accepted.body.data.task;
   };
-  const upload = (task, tokenValue, file = png, filename = 'evidencia.png') => request(app)
+  const upload = (task, tokenValue, file = png, filename = 'evidencia.png', application = app) => request(application)
     .post(`/api/v1/tasks/${task.id}/images`)
     .set('authorization', `Bearer ${tokenValue}`)
     .set('idempotency-key', randomUUID())
@@ -85,9 +98,8 @@ suite('Fase 6 - imagens protegidas no MariaDB real', () => {
 
   before(async () => {
     prisma = await createPrismaClient(process.env.TEST_DATABASE_URL, { connectionLimit: 20 });
-    storageRoot = await mkdtemp(path.join(os.tmpdir(), 'seaf-images-integration-'));
-    storage = createFileImageStorage(storageRoot);
-    app = createApp({ prisma, config, imageStorage: storage, passwordResetNotifier: async () => {} });
+    app = createImageApp({ prisma, config, passwordResetNotifier: async () => {} });
+    storage = app.locals.taskFiles.storage;
     roles = Object.fromEntries((await prisma.role.findMany()).map((role) => [role.code, role]));
     [manager, technician, other] = await Promise.all([
       user('MANAGER', 'Gestor Imagens'),
@@ -107,12 +119,9 @@ suite('Fase 6 - imagens protegidas no MariaDB real', () => {
   });
 
   after(async () => {
+    // The HTTP response can arrive before the upload middleware finishes its cleanup transaction.
+    await Promise.allSettled(pendingCleanup);
     await prisma?.$disconnect();
-    if (storageRoot) {
-      assert.equal(path.dirname(path.resolve(storageRoot)), path.resolve(os.tmpdir()));
-      assert.ok(path.basename(storageRoot).startsWith('seaf-images-integration-'));
-      await rm(storageRoot, { recursive: true, force: true });
-    }
   });
 
   it('envia, lista e recupera imagem vÃ¡lida sem expor a chave fÃ­sica', async () => {
@@ -131,20 +140,15 @@ suite('Fase 6 - imagens protegidas no MariaDB real', () => {
 
   it('reutiliza o fluxo protegido em subtarefas', async () => {
     const parent = await createTask();
-    const created = await request(app)
-      .post(`/api/v1/tasks/${parent.id}/subtasks`)
-      .set('authorization', `Bearer ${managerToken}`)
-      .set('idempotency-key', randomUUID())
-      .send({
-        title: 'Subtarefa com evidÃªncia',
-        description: 'ExecuÃ§Ã£o independente com imagem vinculada ao prÃ³prio ciclo',
-        priority: 'NORMAL',
-        userId: technician.id,
-        deadlineAt: new Date(Date.now() + 43_200_000).toISOString(),
-        expectedVersion: parent.cycle.version,
-      });
-    assert.equal(created.status, 201, JSON.stringify(created.body));
-    const subtask = created.body.data.subtask;
+    const historical = await factories(prisma).legacyTask({
+      teamId: team.id, authorId: manager.id, parentCycleId: parent.cycle.id,
+      deadlineAt: new Date(Date.now() + 43_200_000),
+    });
+    const assigned = await request(app).post('/api/v1/tasks/' + historical.id + '/assignments')
+      .set('authorization', 'Bearer ' + managerToken).set('idempotency-key', randomUUID())
+      .send({ userId: technician.id, expectedVersion: historical.cycle.version, acceptanceDurationMinutes: 60, executionDurationMinutes: 1440 });
+    assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
+    const subtask = assigned.body.data.task;
     const accepted = await request(app)
       .post(`/api/v1/assignments/${subtask.cycle.assignment.id}/accept`)
       .set('authorization', `Bearer ${technicianToken}`)
@@ -165,7 +169,20 @@ suite('Fase 6 - imagens protegidas no MariaDB real', () => {
 
   it('serializa onze uploads simultÃ¢neos e conserva no mÃ¡ximo dez ativos', async () => {
     const task = await createTask();
-    const results = await Promise.all(Array.from({ length: 11 }, () => upload(task, technicianToken)));
+    // The requests compete for the image quota while each file still passes a real ClamAV scan.
+    const scanner = createTaskFileScanner();
+    let queue = Promise.resolve();
+    const concurrentApp = createImageApp({ prisma, config: { ...config,
+      taskFileUserReceivers: 11, taskFileInstanceReceivers: 11, taskFileScanners: 11,
+      taskFileUserStagingCount: 11, taskFileUserStagingBytes: 128 * 1024 ** 2, taskFileScanTimeoutMs: 240_000,
+    }, taskFileScanner: {
+      scan(...args) {
+        const next = queue.then(() => scanner.scan(...args));
+        queue = next.catch(() => {});
+        return next;
+      },
+    } });
+    const results = await Promise.all(Array.from({ length: 11 }, () => upload(task, technicianToken, png, 'evidencia.png', concurrentApp)));
     assert.equal(results.filter((result) => result.status === 201).length, 10);
     assert.equal(results.filter((result) => result.status === 422).length, 1);
     assert.equal(await prisma.taskImage.count({ where: { cycleId: task.cycle.id, deletedAt: null } }), 10);
@@ -197,7 +214,7 @@ suite('Fase 6 - imagens protegidas no MariaDB real', () => {
     assert.equal(removed.status, 200, JSON.stringify(removed.body));
     assert.ok((await prisma.taskImage.findUnique({ where: { id: record.id } })).deletedAt);
     assert.ok(await prisma.auditEvent.findFirst({ where: { entityId: record.id, action: 'TASK_IMAGE_REMOVED' } }));
-    await stat(path.join(storageRoot, record.storageKey));
+    await stat(storage.resolve(record.storageKey));
     assert.equal((await request(app).get(`/api/v1/images/${record.id}/content`).set('authorization', `Bearer ${technicianToken}`)).status, 404);
   });
 
@@ -220,21 +237,24 @@ suite('Fase 6 - imagens protegidas no MariaDB real', () => {
     assert.equal(removal.status, 409);
   });
 
-  it('compensa metadados quando a promoÃ§Ã£o do storage falha', async () => {
+  it('compensa metadados quando a verificação do arquivo falha na publicação', async () => {
     const task = await createTask();
+    let verified = 0;
+    let stagedKey;
     const failingStorage = {
       ...storage,
-      promote: async () => { throw new Error('falha simulada do storage'); },
+      async openVerified(...args) {
+        stagedKey = args[0];
+        if (++verified === 2) throw new Error('Falha de armazenamento na publicação');
+        return storage.openVerified(...args);
+      },
     };
-    const failingApp = createApp({ prisma, config, imageStorage: failingStorage, passwordResetNotifier: async () => {} });
-    const failed = await request(failingApp)
-      .post(`/api/v1/tasks/${task.id}/images`)
-      .set('authorization', `Bearer ${technicianToken}`)
-      .set('idempotency-key', randomUUID())
-      .field('expectedVersion', String(task.cycle.version))
-      .attach('image', png, { filename: 'falha.png' });
-    assert.equal(failed.status, 500);
+    const failingApp = createImageApp({ prisma, config, taskFileStorage: failingStorage });
+    const failed = await upload(task, technicianToken, png, 'falha.png', failingApp);
+    assert.equal(failed.status, 503);
+    assert.equal(failed.body.error.code, 'TASK_FILE_STORAGE_UNAVAILABLE');
     assert.equal(await prisma.taskImage.count({ where: { cycleId: task.cycle.id } }), 0);
+    assert.equal(await storage.exists(stagedKey), false);
   });
 
   it('ignora nome manipulado e persiste somente chave interna segura', async () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { readdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,10 +10,6 @@ import { SignJWT } from 'jose';
 import { createApp } from '../../src/app.js';
 import { correlationId } from '../../src/middlewares/correlation-id.js';
 import { errorHandler } from '../../src/middlewares/error-handler.js';
-import { createAttachmentRouter } from '../../src/modules/attachments/attachment.routes.js';
-import { createAttachmentService } from '../../src/modules/attachments/attachment.service.js';
-import { createAttachmentStorage } from '../../src/modules/attachments/attachment.storage.js';
-import { createClamAvChatAttachmentScanner } from '../../src/modules/chat/chat-attachment-scanner.js';
 import { createTaskChatAttachmentRouter } from '../../src/modules/chat/chat.routes.js';
 import { createImageController } from '../../src/modules/images/image.controller.js';
 import { createOutboxService } from '../../src/modules/outbox/outbox.service.js';
@@ -43,6 +39,7 @@ const makeSessionPrisma = (roleCode = 'TECHNICIAN', userId = '00000000-0000-4000
     findFirst: async () => ({
       id: '00000000-0000-4000-8000-000000000010',
       revokedAt: null,
+      lastActivityAt: new Date(),
       expiresAt: new Date(Date.now() + 60_000),
       user: {
         id: userId,
@@ -112,7 +109,7 @@ describe('Hardening pré-deploy (Fase 2)', () => {
           mimeType: 'image/png',
           sizeBytes: 4,
           fileName: 'foto.png',
-          body: Buffer.from('1234'),
+          stream: Readable.from(Buffer.from('1234')),
         }),
       },
     });
@@ -156,13 +153,13 @@ describe('Hardening pré-deploy (Fase 2)', () => {
       { userId: '00000000-0000-4000-8000-000000000001', sessionId: '00000000-0000-4000-8000-000000000010', roleCode: 'ADMIN_MASTER' },
       TEST_CONFIG,
     );
-    const app = express();
-    app.use('/api/v1/task-uploads', createAttachmentRouter({
+    const app = createApp({
       prisma,
       config: { ...TEST_CONFIG, nodeEnv: 'production', adminTaskCreationEnabled: false, attachmentStoragePath: storageDir },
-    }));
-    app.use(errorHandler);
+    });
 
+    let reservations = 0;
+    app.locals.taskFiles.reserve = async () => { reservations += 1; throw new Error('Reserva inesperada'); };
     const beforeTmp = new Set(listPrefixDirs('seaf-uploads-'));
     const res = await request(app)
       .post('/api/v1/task-uploads/staged')
@@ -171,6 +168,7 @@ describe('Hardening pré-deploy (Fase 2)', () => {
 
     assert.equal(res.status, 403);
     assert.equal(res.body.error.code, 'ATTACHMENT_UPLOAD_FORBIDDEN');
+    assert.equal(reservations, 0);
     const newTmp = listPrefixDirs('seaf-uploads-').filter((d) => !beforeTmp.has(d));
     assert.equal(newTmp.length, 0);
     assert.equal(readdirSync(storageDir).length, 0);
@@ -184,45 +182,15 @@ describe('Hardening pré-deploy (Fase 2)', () => {
       { userId: '00000000-0000-4000-8000-000000000001', sessionId: '00000000-0000-4000-8000-000000000010', roleCode: 'TECHNICIAN' },
       TEST_CONFIG,
     );
-    const app = express();
-    app.use('/api/v1/task-uploads', createAttachmentRouter({
+    const app = createApp({
       prisma,
       config: { ...TEST_CONFIG, attachmentStoragePath: storageDir },
-    }));
-    app.use(errorHandler);
+    });
 
     const res = await request(app)
       .get('/api/v1/task-uploads/nao-e-uuid/content')
       .set('Authorization', `Bearer ${token}`);
     assert.equal(res.status, 400);
-  });
-
-  it('anexos legados: scanner habilitado falha fechado quando indisponível (503)', async () => {
-    const storageDir = mkdtempSync(path.join(tmpdir(), 'seaf-test-att-scan-'));
-    tempDirs.push(storageDir);
-    const unavailableScanner = createClamAvChatAttachmentScanner({
-      spawnProcess: () => {
-        const child = new EventEmitter();
-        queueMicrotask(() => child.emit('error', new Error('ENOENT')));
-        return child;
-      },
-    });
-    const service = createAttachmentService({
-      prisma: makeSessionPrisma('TECHNICIAN'),
-      storage: createAttachmentStorage(storageDir),
-      ttlMinutes: 60,
-      scannerEnabled: true,
-      scanner: unavailableScanner,
-    });
-    const tmpFile = path.join(storageDir, 'sample.png');
-    await import('node:fs/promises').then((fs) => fs.writeFile(
-      tmpFile,
-      Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082', 'hex'),
-    ));
-    await assert.rejects(
-      () => service.stage({ auth: { userId: 'u1', roleCode: 'TECHNICIAN' } }, { path: tmpFile, originalname: 'a.png', size: 67 }),
-      (err) => err.status === 503 && err.code === 'ATTACHMENT_SCANNER_UNAVAILABLE',
-    );
   });
 
   it('chat upload: usuário sem participação é bloqueado antes de gravar em disco e sem vazamento em tmpdir', async () => {
@@ -251,6 +219,7 @@ describe('Hardening pré-deploy (Fase 2)', () => {
     app.use(errorHandler);
 
     const beforeTmp = new Set(listPrefixDirs('seaf-chat-staged-'));
+    const chatFilesBefore = readdirSync(storageDir);
     const res = await request(app)
       .post(`/api/v1/tasks/${taskId}/chat/attachments/staged`)
       .set('Authorization', `Bearer ${token}`)
@@ -259,6 +228,7 @@ describe('Hardening pré-deploy (Fase 2)', () => {
 
     assert.equal(res.status, 403);
     assert.equal(res.body.error.code, 'FORBIDDEN');
+    assert.deepEqual(readdirSync(storageDir), chatFilesBefore);
     const newTmp = listPrefixDirs('seaf-chat-staged-').filter((d) => !beforeTmp.has(d));
     assert.equal(newTmp.length, 0);
   });

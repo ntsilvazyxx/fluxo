@@ -273,9 +273,15 @@ it('limita scanners entre instâncias e recusa arquivo alterado durante inspeç�
       return { result: 'CLEAN' };
     } },
   });
+  const expiredReservation = {
+    id: randomUUID(), uploadedById: actorId, sizeBytes: BigInt(maxBytes),
+    state: 'SCANNING', expiresAt: new Date(Date.now() - 60_000),
+  };
+  db.state.taskFile.push(expiredReservation);
   const first = db.stage().then((response) => response);
-  await scanning.promise;
   try {
+    const started = await Promise.race([scanning.promise.then(() => true), first.then(() => false)]);
+    assert.equal(started, true);
     const second = await db.stageOnSecondInstance();
     assert.equal(second.status, 429);
     assert.equal(second.body.error.code, 'TASK_FILE_SCANNER_BUSY');
@@ -283,6 +289,7 @@ it('limita scanners entre instâncias e recusa arquivo alterado durante inspeç�
     release.resolve();
   }
   assert.equal((await first).status, 503);
+  assert.deepEqual(db.state.taskFile, [expiredReservation]);
   assert.equal(db.state.stagedUpload.length, 0);
   assert.deepEqual(await db.disk(), []);
 });
@@ -371,4 +378,24 @@ it('adaptador só aceita inspeção completa e bloqueia saída sem prova, ameaç
   await assert.rejects(scan({ output: complete, pending: true }), { code: 'TASK_FILE_SCAN_INCONCLUSIVE' });
   await assert.rejects(scan({ spawnError: true }), { code: 'TASK_FILE_SCAN_UNAVAILABLE' });
   await assert.rejects(scan({ stall: true }), { code: 'TASK_FILE_SCAN_TIMEOUT' });
+});
+
+it('anexos legados: scanner habilitado falha fechado quando indisponível (503)', async (t) => {
+  const scanner = createTaskFileScanner({
+    command: 'synthetic',
+    databasePath: '',
+    spawnProcess() {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      queueMicrotask(() => child.emit('error', new Error('ENOENT')));
+      return child;
+    },
+  });
+  const db = await fixture(t, { hooks: { scan: (...args) => scanner.scan(...args) } });
+  const response = await db.stage();
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error.code, 'ATTACHMENT_SCANNER_UNAVAILABLE');
+  assert.equal(db.state.stagedUpload.length, 0);
+  assert.deepEqual(await db.disk(), []);
 });

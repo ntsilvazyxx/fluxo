@@ -18,6 +18,8 @@ type User = {
   name: string;
   isActive: boolean;
   role: { code: string; label?: string };
+  activeCount?: number;
+  overloaded?: boolean;
 };
 export type StagedFile = {
   id: string;
@@ -67,11 +69,17 @@ export function TaskCreateForm({
   onBusyChange,
 }: TaskCreateFormProps) {
   const { request, upload, user } = useAuth();
+  const [attachmentMaxBytes, setAttachmentMaxBytes] = useState<number>();
   const [teams, setTeams] = useState<Team[]>([]);
-  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [assignees, setAssignees] = useState<{ teamId: string; users: User[] }>({ teamId: '', users: [] });
+  const [selectedUserId, setSelectedUserId] = useState('');
   const [hasSigadoc, setHasSigadoc] = useState(false);
   const [sigadocNumber, setSigadocNumber] = useState('');
   const [sigadocLink, setSigadocLink] = useState('');
+  const [linksAvailable, setLinksAvailable] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
+  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+  const [links, setLinks] = useState<string[]>([]);
   const [stagedFiles, setStagedFiles] = useState<StagedFile[]>([]);
   const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
   const [error, setError] = useState('');
@@ -85,14 +93,10 @@ export function TaskCreateForm({
 
   const loadOptions = useCallback(async () => {
     try {
-      const [teamResponse, userResponse] = await Promise.all([
-        request('/teams'),
-        request('/users'),
-      ]);
-      const teamBody: any = await teamResponse.json();
-      const userBody: any = await userResponse.json();
+      const teamResponse = await request('/teams');
+      const teamBody = await teamResponse.json();
+      if (!teamResponse.ok) throw new Error();
       setTeams(teamBody.data?.teams ?? []);
-      setAllUsers(userBody.data?.users ?? []);
     } catch {
       setError('Não foi possível carregar os dados do formulário.');
     }
@@ -100,10 +104,38 @@ export function TaskCreateForm({
 
   useEffect(() => {
     void loadOptions();
-  }, [loadOptions]);
+    let active = true;
+    void request('/task-uploads/config').then(async (response) => {
+      if (!response.ok) return;
+      const { data } = await response.json();
+      if (active && Number.isSafeInteger(data?.maxBytes)) setAttachmentMaxBytes(data.maxBytes);
+    }).catch(() => undefined);
+    void request('/tasks/link-capability').then(async (response) => {
+      if (response.ok) {
+        const json = await response.json();
+        if (active) setLinksAvailable(json.data?.available === true);
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [loadOptions, request]);
 
-  const eligibleUsers = (teamId: string) =>
-    allUsers.filter((item) => item.isActive && (!teamId || true));
+  useEffect(() => {
+    if (!selectedTeamId) return;
+    let active = true;
+    void request(`/tasks/eligible-assignees?teamId=${encodeURIComponent(selectedTeamId)}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const json = await response.json();
+        if (active) setAssignees({ teamId: selectedTeamId, users: json.data?.users ?? [] });
+      })
+      .catch(() => {
+        if (active) setError('Não foi possível carregar os responsáveis da equipe.');
+      });
+    return () => { active = false; };
+  }, [request, selectedTeamId]);
+
+  const eligibleUsers = (teamId: string) => assignees.teamId === teamId ? assignees.users : [];
+  const selectedAssignee = eligibleUsers(selectedTeamId).find((item) => item.id === selectedUserId);
 
   const selectFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
@@ -121,12 +153,10 @@ export function TaskCreateForm({
       return;
     }
 
-    // 2. Validação de limite de tamanho (máximo 50 MB por anexo)
-    const MAX_FILE_SIZE = 50 * 1024 * 1024;
-    const oversized = selected.find((file) => file.size > MAX_FILE_SIZE);
+    const oversized = attachmentMaxBytes && selected.find((file) => file.size > attachmentMaxBytes);
     if (oversized) {
       setError(
-        `O arquivo "${oversized.name}" (${formatBytes(oversized.size)}) excede o limite máximo de 50 MB.`,
+        `O arquivo "${oversized.name}" (${formatBytes(oversized.size)}) excede o limite de ${formatBytes(attachmentMaxBytes!)} por anexo.`,
       );
       event.target.value = '';
       return;
@@ -256,6 +286,7 @@ export function TaskCreateForm({
         acceptanceDurationMinutes: Number(raw.acceptanceDurationMinutes),
         executionDurationMinutes: Number(raw.executionDurationMinutes),
         initialAttachmentIds: attachmentIds,
+        ...(links.length ? { links: links.map((link) => link.trim()).filter(Boolean) } : {}),
         ...(hasSigadoc
           ? {
             sigadocProcessNumber: sigadocNumber.trim(),
@@ -287,7 +318,7 @@ export function TaskCreateForm({
   return (
     <form
       onSubmit={submit}
-      className={`space-y-4 ${isModal ? '' : 'mt-7 rounded-2xl border border-border bg-white p-5 sm:p-7'
+      className={`space-y-2.5 ${isModal ? '' : 'mt-7 rounded-2xl border border-border bg-white p-5 sm:p-7'
         }`}
     >
       {user.role.code === 'ADMIN_MASTER' && (
@@ -332,143 +363,13 @@ export function TaskCreateForm({
           name="description"
           required
           minLength={3}
-          rows={3}
+          rows={2}
           placeholder="Descreva com detalhes o objetivo e entregas esperadas"
           className="field"
         />
       </FormField>
 
-      {/* ======================================================== */}
-      {/* SEÇÃO COMPACTA DE VÍNCULO COM O SIGADOC                  */}
-      {/* ======================================================== */}
-      <div className="rounded-xl border border-border/80 bg-slate-50/50 p-3 space-y-2.5">
-        <label className="flex items-center gap-2 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={hasSigadoc}
-            onChange={(e) => {
-              setHasSigadoc(e.target.checked);
-              if (!e.target.checked) {
-                setSigadocNumber('');
-                setSigadocLink('');
-              }
-            }}
-            className="size-4 rounded border-border text-brand-700 focus:ring-brand-700"
-            aria-label="Vincular processo do SIGADOC"
-          />
-          <div className="flex items-center gap-1.5 text-xs font-bold text-text">
-            <Link2 size={14} className="text-brand-700" />
-            <span>Vincular processo do SIGADOC</span>
-          </div>
-        </label>
-
-        {hasSigadoc && (
-          <div className="pt-1 grid grid-cols-1 gap-2.5 sm:grid-cols-2 animate-in fade-in duration-150">
-            <FormField label="Número do processo SIGADOC">
-              <input
-                aria-label="Número do processo SIGADOC"
-                name="sigadocProcessNumber"
-                value={sigadocNumber}
-                onChange={(e) => setSigadocNumber(e.target.value)}
-                required={hasSigadoc}
-                maxLength={128}
-                placeholder="Informe o número do processo"
-                className="field text-xs"
-                disabled={busy}
-              />
-            </FormField>
-
-            <FormField label="Link do processo SIGADOC">
-              <input
-                aria-label="Link do processo SIGADOC"
-                type="url"
-                name="sigadocProcessLink"
-                value={sigadocLink}
-                onChange={(e) => setSigadocLink(e.target.value)}
-                required={hasSigadoc}
-                maxLength={2048}
-                placeholder="https://..."
-                className="field text-xs"
-                disabled={busy}
-              />
-            </FormField>
-          </div>
-        )}
-      </div>
-
-      {/* ======================================================== */}
-      {/* SEÇÃO COMPACTA E DISCRETA DE ANEXOS                       */}
-      {/* ======================================================== */}
-      <div className="space-y-2 rounded-xl border border-border/80 bg-slate-50/50 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted">
-            <Paperclip size={14} className="text-brand-700" />
-            <span>Anexos</span>
-            <span className="text-[11px] font-normal text-muted lowercase">(opcional)</span>
-          </div>
-
-          <label className="inline-flex items-center gap-1 rounded-lg border border-border bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer select-none">
-            <Plus size={13} />
-            <span>Adicionar arquivos</span>
-            <input
-              aria-label="Adicionar arquivos"
-              className="sr-only"
-              type="file"
-              multiple
-              accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"
-              onChange={selectFiles}
-              disabled={busy}
-            />
-          </label>
-        </div>
-
-        {stagedFiles.length === 0 ? (
-          <p className="text-[11px] text-muted">
-            Nenhum arquivo anexado. Formatos suportados: JPG, PNG, WEBP, PDF, DOC, DOCX.
-          </p>
-        ) : (
-          <div className="space-y-1.5 pt-1">
-            {stagedFiles.map((staged) => (
-              <div
-                key={staged.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-white px-2.5 py-1.5 text-xs shadow-2xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <FileText size={15} className="text-brand-700 shrink-0" />
-                  <span
-                    className="font-medium text-text truncate max-w-[200px] sm:max-w-md md:max-w-lg"
-                    title={staged.originalName}
-                  >
-                    {staged.originalName}
-                  </span>
-                  <span className="text-[11px] text-muted shrink-0">
-                    ({formatBytes(staged.sizeBytes)})
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {uploadProgress[staged.id] != null && uploadProgress[staged.id] < 100 && (
-                    <span className="text-[11px] font-semibold text-brand-700">
-                      {uploadProgress[staged.id]}%
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => removeStaged(staged.id)}
-                    aria-label={`Remover ${staged.originalName}`}
-                    className="text-muted hover:text-danger transition-colors p-0.5 rounded cursor-pointer"
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-2.5 sm:grid-cols-2">
         <FormField label="Equipe">
           <select
             aria-label="Equipe"
@@ -477,6 +378,7 @@ export function TaskCreateForm({
             className="field"
             onChange={(event) => {
               setSelectedTeamId(event.target.value);
+              setSelectedUserId('');
             }}
           >
             <option value="">Selecione a equipe</option>
@@ -491,16 +393,20 @@ export function TaskCreateForm({
         </FormField>
 
         <FormField label="Responsável">
-          <select aria-label="Responsável" name="userId" required className="field">
+          <select aria-label="Responsável" name="userId" required className="field" value={selectedUserId} onChange={(event) => setSelectedUserId(event.target.value)}>
             <option value="">Selecione o responsável</option>
             {eligibleUsers(selectedTeamId).map((item) => (
               <option value={item.id} key={item.id}>
-                {item.name} · {getRoleLabel(item.role)}
+                {item.name} · {getRoleLabel(item.role)} · {item.activeCount} ativas
               </option>
             ))}
           </select>
         </FormField>
 
+        {selectedAssignee?.overloaded && <p role="status" className="text-sm text-amber-800 sm:col-span-2">O responsável tem {selectedAssignee.activeCount} atribuições ativas. Você pode continuar o encaminhamento.</p>}
+      </div>
+
+      <div className="grid gap-2.5 sm:grid-cols-3">
         <FormField label="Prioridade">
           <select
             aria-label="Prioridade"
@@ -530,21 +436,209 @@ export function TaskCreateForm({
           </select>
         </FormField>
 
-        <div className="sm:col-span-2">
-          <FormField label="Prazo de execução">
-            <select
-              aria-label="Prazo de execução"
-              name="executionDurationMinutes"
-              defaultValue="1440"
-              className="field"
+        <FormField label="Prazo de execução">
+          <select
+            aria-label="Prazo de execução"
+            name="executionDurationMinutes"
+            defaultValue="1440"
+            className="field"
+          >
+            {executionOptions.map(([value, label]) => (
+              <option key={value} value={String(value)}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </FormField>
+      </div>
+
+      <div className="space-y-2 pt-1">
+        <div className="rounded-xl border border-border/80 bg-slate-50/50 p-2.5 space-y-2">
+          <label className="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={hasSigadoc}
+              onChange={(e) => {
+                setHasSigadoc(e.target.checked);
+                if (!e.target.checked) {
+                  setSigadocNumber('');
+                  setSigadocLink('');
+                }
+              }}
+              className="size-4 rounded border-border text-brand-700 focus:ring-brand-700"
+              aria-label="Vincular processo do SIGADOC"
+            />
+            <span className="flex items-center gap-1.5 text-xs font-bold text-text">
+              <Link2 size={14} className="text-brand-700" />
+              Vincular processo do SIGADOC
+            </span>
+          </label>
+
+          {hasSigadoc && (
+            <div className="pt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <FormField label="Número do processo SIGADOC">
+                <input
+                  aria-label="Número do processo SIGADOC"
+                  name="sigadocProcessNumber"
+                  value={sigadocNumber}
+                  onChange={(e) => setSigadocNumber(e.target.value)}
+                  required={hasSigadoc}
+                  maxLength={128}
+                  placeholder="Informe o número do processo"
+                  className="field text-xs"
+                  disabled={busy}
+                />
+              </FormField>
+
+              <FormField label="Link do processo SIGADOC">
+                <input
+                  aria-label="Link do processo SIGADOC"
+                  type="url"
+                  name="sigadocProcessLink"
+                  value={sigadocLink}
+                  onChange={(e) => setSigadocLink(e.target.value)}
+                  required={hasSigadoc}
+                  maxLength={2048}
+                  placeholder="https://..."
+                  className="field text-xs"
+                  disabled={busy}
+                />
+              </FormField>
+            </div>
+          )}
+        </div>
+
+        {linksAvailable && (
+          <div className="rounded-xl border border-border/80 bg-slate-50/50 p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setLinksOpen((v) => !v)}
+                className="flex items-center gap-1.5 text-xs font-bold text-text cursor-pointer"
+              >
+                <Link2 size={14} className="text-brand-700" />
+                <span>Links vinculados ({links.filter((l) => l.trim()).length})</span>
+              </button>
+              <button
+                className="action-secondary py-1 px-2.5 text-xs"
+                type="button"
+                disabled={links.length >= 50}
+                onClick={() => {
+                  setLinksOpen(true);
+                  setLinks((current) => [...current, '']);
+                }}
+              >
+                Adicionar link
+              </button>
+            </div>
+            {(linksOpen || links.length > 0) && links.length > 0 && (
+              <fieldset className="space-y-1.5">
+                <legend className="sr-only">Links vinculados</legend>
+                {links.map((link, index) => (
+                  <div className="flex gap-2" key={index}>
+                    <input
+                      className="field text-xs"
+                      aria-label={`URL ${index + 1}`}
+                      type="url"
+                      maxLength={2048}
+                      value={link}
+                      placeholder="https://exemplo.org"
+                      onChange={(event) => setLinks((current) => current.map((item, position) => index === position ? event.target.value : item))}
+                    />
+                    <button
+                      className="action-secondary py-1 px-2.5 text-xs shrink-0"
+                      type="button"
+                      onClick={() => setLinks((current) => current.filter((_, position) => position !== index))}
+                    >
+                      Remover
+                    </button>
+                  </div>
+                ))}
+              </fieldset>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-xl border border-border/80 bg-slate-50/50 p-2.5 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setAttachmentsOpen((v) => !v)}
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-bold text-text cursor-pointer"
             >
-              {executionOptions.map(([value, label]) => (
-                <option key={value} value={String(value)}>
-                  {label}
-                </option>
+              <Paperclip size={14} className="text-brand-700" />
+              <span>Anexos</span>
+              <span className="font-normal text-muted">(opcional)</span>
+              {stagedFiles.length > 0 && (
+                <span className="rounded-full bg-brand-100 px-1.5 py-0.5 text-[10px] font-bold text-brand-800">
+                  {stagedFiles.length}
+                </span>
+              )}
+            </button>
+
+            <label className="inline-flex items-center gap-1 rounded-lg border border-border bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer select-none">
+              <Plus size={13} />
+              <span>Adicionar arquivos</span>
+              <input
+                aria-label="Adicionar arquivos"
+                className="sr-only"
+                type="file"
+                multiple
+                accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"
+                onChange={(e) => {
+                  setAttachmentsOpen(true);
+                  selectFiles(e);
+                }}
+                disabled={busy}
+              />
+            </label>
+          </div>
+
+          {attachmentMaxBytes && <p className="text-[11px] text-muted">Limite por anexo: {formatBytes(attachmentMaxBytes)}</p>}
+          {stagedFiles.length === 0 ? (
+            <p className="text-[11px] text-muted">
+              Nenhum arquivo anexado. Formatos aceitos: JPG, JPEG, PNG, WEBP, PDF, DOC e DOCX.
+            </p>
+          ) : (attachmentsOpen || stagedFiles.length > 0) && (
+            <div className="space-y-1.5 pt-0.5">
+              {stagedFiles.map((staged) => (
+                <div
+                  key={staged.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-white px-2.5 py-1.5 text-xs shadow-2xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText size={15} className="text-brand-700 shrink-0" />
+                    <span
+                      className="font-medium text-text truncate max-w-[200px] sm:max-w-md md:max-w-lg"
+                      title={staged.originalName}
+                    >
+                      {staged.originalName}
+                    </span>
+                    <span className="text-[11px] text-muted shrink-0">
+                      ({formatBytes(staged.sizeBytes)})
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {uploadProgress[staged.id] != null && uploadProgress[staged.id] < 100 && (
+                      <span className="text-[11px] font-semibold text-brand-700">
+                        {uploadProgress[staged.id]}%
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => removeStaged(staged.id)}
+                      aria-label={`Remover ${staged.originalName}`}
+                      className="text-muted hover:text-danger transition-colors p-0.5 rounded cursor-pointer"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
               ))}
-            </select>
-          </FormField>
+            </div>
+          )}
         </div>
       </div>
 

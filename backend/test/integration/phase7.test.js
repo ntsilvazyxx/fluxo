@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import request from 'supertest';
 
@@ -12,7 +12,7 @@ import { createOutboxService } from '../../src/modules/outbox/outbox.service.js'
 import { createReminderScheduler } from '../../src/modules/outbox/outbox.scheduler.js';
 
 const suite = process.env.RUN_DATABASE_INTEGRATION === '1' ? describe : describe.skip;
-const password = 'Senha-Forte-2026';
+const password = randomBytes(24).toString('base64url');
 
 suite('Fase 7 - notificações, outbox e e-mails no MariaDB real', () => {
   let prisma;

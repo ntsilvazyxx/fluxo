@@ -1,3 +1,5 @@
+import { hmlActive } from '../src/config/hml.js';
+import { validateHmlSchema } from '../src/infrastructure/database/hml-schema-versioned.js';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from '../src/infrastructure/database/prisma.js';
 import { hashPassword } from '../src/shared/security/password.js';
@@ -13,6 +15,7 @@ await runDatabaseCommand('[Bootstrap]', async () => {
 
   const prisma = createPrismaClient();
   try {
+    if (hmlActive()) await validateHmlSchema(prisma, 'application');
     const role = await prisma.role.findUnique({ where: { code: 'ADMIN_MASTER' } });
     if (!role) throw new Error('Execute o seed dos perfis antes do bootstrap.');
     if (await prisma.user.findFirst({ where: { roleId: role.id, deletedAt: null } })) throw new Error('Já existe ADMIN MASTER; bootstrap recusado.');

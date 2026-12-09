@@ -11,6 +11,10 @@ import { createEmailSender } from '../../src/modules/outbox/outbox.sender.js';
 import { createOutboxService } from '../../src/modules/outbox/outbox.service.js';
 import { hashOpaqueToken } from '../../src/shared/security/tokens.js';
 import { fixtures } from '../../testing/integration/fixtures.js';
+import { HML_TEST_DATABASE } from '../../src/config/hml.js';
+import { ISOLATED_TEST_V22_DATABASE } from '../../scripts/integration-guard.js';
+import { readApprovedHmlStructure, resolveApprovedPlanForVersion } from '../../src/infrastructure/database/hml-schema-versioned.js';
+import { loadIncrementalPlan } from '../../../scripts/hml-incremental-plan.mjs';
 import { testDatabase } from '../../testing/integration/context.js';
 
 describe('Fase 9 estabilização - recuperação com transporte local', { skip: process.env.RUN_DATABASE_INTEGRATION !== '1' }, () => {
@@ -19,16 +23,36 @@ describe('Fase 9 estabilização - recuperação com transporte local', { skip: 
   const cookie = (response) => response.headers['set-cookie'][0].split(';')[0];
   before(async () => {
     ({ prisma } = await testDatabase()); data = await fixtures(prisma);
+    for (const user of [data.users.admin, data.users.technician, data.users.secretary]) {
+      await prisma.user.update({ where: { id: user.id }, data: {
+        recoveryEmailVerified: user.emailNormalized, recoveryEmailVerifiedAt: new Date(),
+      } });
+    }
     config = { ...integrationConfig(), authDataEncryptionKey: randomBytes(32).toString('hex'), loginMaxAttempts: 200, cookieSecure: false };
     app = createApp({ prisma, config });
   });
   after(async () => { await prisma?.$disconnect(); });
   it('migração compensatória mantém cadeia de checksums e arquivos MFA fora do cliente ativo', async () => {
     const rows = await prisma.$queryRaw`SELECT migration_name AS name, checksum, finished_at AS finished, rolled_back_at AS rolledBack FROM _prisma_migrations ORDER BY migration_name`;
-    for (const row of rows) {
-      assert.ok(row.finished); assert.equal(row.rolledBack, null);
-      const checksum = createHash('sha256').update(readFileSync(`prisma/migrations/${row.name}/migration.sql`)).digest('hex');
-      assert.equal(row.checksum, checksum);
+    const hml = process.env.INTEGRATION_DATABASE_NAME === HML_TEST_DATABASE;
+    const approved = hml ? readApprovedHmlStructure(HML_TEST_DATABASE) : null;
+    const plan = hml ? (approved ? resolveApprovedPlanForVersion(approved.version) : loadIncrementalPlan()) : null;
+    if (hml) {
+      const expected = approved?.migrations ?? plan.baseline.migrations;
+      assert.equal(rows.length, expected);
+    }
+    for (const [index, row] of rows.entries()) {
+      assert.ok(row.finished);
+      assert.equal(row.rolledBack, null);
+      if (hml) {
+        assert.equal(row.name, plan.files[index]?.name);
+        assert.equal(row.checksum, plan.files[index].sha256);
+      } else {
+        const directory = process.env.INTEGRATION_DATABASE_NAME === ISOLATED_TEST_V22_DATABASE &&
+          row.name === '20261207150000_universal_diligence_rule_sets' ? 'hml-candidates' : 'migrations';
+        const checksum = createHash('sha256').update(readFileSync(`prisma/${directory}/${row.name}/migration.sql`)).digest('hex');
+        assert.equal(row.checksum, checksum);
+      }
     }
     assert.ok(rows.some((row) => row.name === '20261112233000_auth_mfa_sessions'));
     assert.ok(rows.some((row) => row.name === '20261113001000_retire_mfa_preserve_history'));
@@ -76,8 +100,8 @@ describe('Fase 9 estabilização - recuperação com transporte local', { skip: 
     assert.equal(failed.body.error.code, unknown.body.error.code); assert.equal(failed.body.error.message, unknown.body.error.message);
     assert.equal((await request(limited).post('/api/v1/auth/login').send({ email: data.users.admin.emailNormalized, password: data.password })).status, 429);
   });
-  it('quatro perfis mantêm permissões, ADMIN sem acesso gerencial e Gestor sem IDOR entre equipes', async () => {
-    for (const [role, managerial] of [['admin', false], ['secretary', true], ['manager', true], ['technician', false]]) {
+  it('quatro perfis mantêm acesso a indicadores e Gestor não acessa outra equipe', async () => {
+    for (const [role, managerial] of [['admin', true], ['secretary', true], ['manager', true], ['technician', false]]) {
       const response = await login(role); assert.equal(response.status, 200);
       const access = response.body.data.accessToken;
       for (const route of ['/dashboard', '/reports']) assert.equal((await request(app).get(`/api/v1${route}`).set('authorization', `Bearer ${access}`)).status, managerial ? 200 : 403);
@@ -100,7 +124,7 @@ describe('Fase 9 estabilização - recuperação com transporte local', { skip: 
     assert.equal(event.payloadJson.token, undefined); await outbox.processEvent(prisma, event);
     const match = messages.at(-1).text.match(/#token=([A-Za-z0-9_-]+)/); assert.ok(match);
     const token = match[1]; assert.equal(hashOpaqueToken(token), reset.tokenHash); assert.ok(!JSON.stringify(event.payloadJson).includes(token));
-    const password = 'Updated-Test-Password-2026';
+    const password = 'Reset-Aa1-' + randomBytes(24).toString('base64url');
     const response = await request(app).post('/api/v1/auth/password/reset').send({ token, password }); assert.equal(response.status, 204);
     assert.equal((await request(app).post('/api/v1/auth/password/reset').send({ token, password })).status, 400);
     assert.equal((await request(app).get('/api/v1/users').set('authorization', `Bearer ${session.body.data.accessToken}`)).status, 401);

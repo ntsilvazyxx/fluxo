@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import request from 'supertest';
 import { createIntegrationApp as createApp } from '../../testing/integration/context.js';
@@ -8,8 +8,8 @@ import { hashPassword } from '../../src/shared/security/password.js';
 
 const enabled = process.env.RUN_DATABASE_INTEGRATION === '1';
 const suite = enabled ? describe : describe.skip;
-const password = 'Senha-Forte-2026';
-const config = { corsOrigins: ['http://localhost:5173'], jwtAccessSecret: 'integration-secret-at-least-thirty-two-characters', accessTokenTtlSeconds: 900, refreshTokenTtlDays: 1, passwordResetTtlMinutes: 30, loginWindowMinutes: 15, loginMaxAttempts: 100, cookieSecure: false };
+const password = randomBytes(24).toString('base64url');
+const config = { corsOrigins: ['http://localhost:5173'], jwtAccessSecret: randomBytes(32).toString('hex'), accessTokenTtlSeconds: 900, refreshTokenTtlDays: 1, passwordResetTtlMinutes: 30, loginWindowMinutes: 15, loginMaxAttempts: 100, cookieSecure: false };
 
 suite('autenticação e autorização no MariaDB real', () => {
   let prisma; let app; let roles; let admin; let manager; let technician; let other; let team; let foreignTeam; let resetNotice;
@@ -40,5 +40,5 @@ suite('autenticação e autorização no MariaDB real', () => {
   it('revoga sessão no logout', async () => { const response = await login(technician); const cookie = response.headers['set-cookie'][0].split(';')[0]; assert.equal((await request(app).post('/api/v1/auth/logout').set('cookie', cookie)).status, 204); assert.equal((await request(app).post('/api/v1/auth/refresh').set('cookie', cookie)).status, 401); });
   it('rejeita access token expirado', async () => { const shortApp = createApp({ prisma, config: { ...config, accessTokenTtlSeconds: 1 }, passwordResetNotifier: async () => {} }); const response = await request(shortApp).post('/api/v1/auth/login').send({ email: manager.emailNormalized, password }); await new Promise((resolve) => setTimeout(resolve, 1100)); assert.equal((await request(shortApp).get('/api/v1/users').set('authorization', `Bearer ${response.body.data.accessToken}`)).status, 401); });
   it('impede vínculo organizacional ativo duplicado', async () => { const token = await bearer(admin); const response = await request(app).post(`/api/v1/teams/${team.id}/members/${technician.id}`).set('authorization', token); assert.equal(response.status, 409); });
-  it('redefine senha com token temporário de uso único e revoga sessões', async () => { resetNotice = null; await request(app).post('/api/v1/auth/password/forgot').send({ email: technician.emailNormalized }); assert.equal(resetNotice.email, technician.emailNormalized); const newPassword = 'Nova-Senha-2026'; assert.equal((await request(app).post('/api/v1/auth/password/reset').send({ token: resetNotice.token, password: newPassword })).status, 204); assert.equal((await request(app).post('/api/v1/auth/password/reset').send({ token: resetNotice.token, password: newPassword })).status, 400); assert.equal((await request(app).post('/api/v1/auth/login').send({ email: technician.emailNormalized, password: newPassword })).status, 200); });
+  it('redefine senha com token temporário de uso único e revoga sessões', async () => { resetNotice = null; await request(app).post('/api/v1/auth/password/forgot').send({ email: technician.emailNormalized }); assert.equal(resetNotice.email, technician.emailNormalized); const newPassword = randomBytes(24).toString('base64url'); assert.equal((await request(app).post('/api/v1/auth/password/reset').send({ token: resetNotice.token, password: newPassword })).status, 204); assert.equal((await request(app).post('/api/v1/auth/password/reset').send({ token: resetNotice.token, password: newPassword })).status, 400); assert.equal((await request(app).post('/api/v1/auth/login').send({ email: technician.emailNormalized, password: newPassword })).status, 200); });
 });

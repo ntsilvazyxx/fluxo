@@ -1,4 +1,5 @@
 export const REFRESH_COOKIE_NAME = 'seaf_refresh';
+export const refreshCookieName = (config) => config.hml ? 'seaf_hml_refresh' : REFRESH_COOKIE_NAME;
 
 const getSameSite = (config) => (config.nodeEnv !== 'production' && config.cookieSecure ? 'none' : 'strict');
 

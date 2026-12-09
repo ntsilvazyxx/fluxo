@@ -28,7 +28,8 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
           }),
         };
       }
-      if (path === '/users') {
+      if (path.endsWith('/links')) return { ok: true, json: async () => ({ data: { available: false, canManage: false, links: [] } }) };
+      if (path.startsWith('/tasks/eligible-assignees?')) {
         return {
           ok: true,
           json: async () => ({
@@ -45,6 +46,7 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
           }),
         };
       }
+      if (path === '/task-uploads/config') return { ok: true, json: async () => ({ data: { maxBytes: 20 * 1024 * 1024 } }) };
       if (path === '/tasks') {
         return {
           ok: true,
@@ -80,7 +82,7 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
 
     // Mensagem de estado vazio sem arquivos
     expect(
-      screen.getByText(/Nenhum arquivo anexado\. Formatos suportados/i),
+      screen.getByText(/Nenhum arquivo anexado\. Formatos aceitos/i),
     ).toBeInTheDocument();
   });
 
@@ -128,10 +130,11 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
     expect(screen.queryByText('script-malicioso.exe')).not.toBeInTheDocument();
   });
 
-  it('4. Rejeita arquivos que excedem o limite de 50 MB', async () => {
+  it('4. Rejeita arquivos que excedem o limite retornado pelo backend', async () => {
     render(<TaskCreateModal isOpen={true} onClose={() => {}} onTaskCreated={() => {}} />);
     await screen.findByRole('dialog');
 
+    await screen.findByText(/Limite por anexo: 20\.0 MB/);
     // Cria um objeto File simulando 55 MB
     const hugeFile = new File(['big'], 'video-pesado.mp4.pdf', { type: 'application/pdf' });
     Object.defineProperty(hugeFile, 'size', { value: 55 * 1024 * 1024 });
@@ -140,7 +143,7 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
     fireEvent.change(fileInput, { target: { files: [hugeFile] } });
 
     expect(
-      screen.getByText(/excede o limite máximo de 50 MB/i),
+      screen.getByText(/excede o limite de 20\.0 MB/i),
     ).toBeInTheDocument();
   });
 
@@ -152,6 +155,7 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
     fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Tarefa Sem Anexos' } });
     fireEvent.change(screen.getByLabelText('Descrição'), { target: { value: 'Descrição da tarefa sem anexos' } });
     fireEvent.change(screen.getByLabelText('Equipe'), { target: { value: 'team-1' } });
+    await screen.findByRole('option', { name: /Técnico/i });
     fireEvent.change(screen.getByLabelText('Responsável'), { target: { value: 'user-tech' } });
     fireEvent.change(screen.getByLabelText('Justificativa administrativa'), { target: { value: 'Criação justificada pelo admin' } });
 
@@ -185,6 +189,7 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
     fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Tarefa Com Anexo' } });
     fireEvent.change(screen.getByLabelText('Descrição'), { target: { value: 'Descrição com anexo' } });
     fireEvent.change(screen.getByLabelText('Equipe'), { target: { value: 'team-1' } });
+    await screen.findByRole('option', { name: /Técnico/i });
     fireEvent.change(screen.getByLabelText('Responsável'), { target: { value: 'user-tech' } });
     fireEvent.change(screen.getByLabelText('Justificativa administrativa'), { target: { value: 'Criação com anexo' } });
 
@@ -223,6 +228,7 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
     fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Tarefa Falha Upload' } });
     fireEvent.change(screen.getByLabelText('Descrição'), { target: { value: 'Descrição detalhada' } });
     fireEvent.change(screen.getByLabelText('Equipe'), { target: { value: 'team-1' } });
+    await screen.findByRole('option', { name: /Técnico/i });
     fireEvent.change(screen.getByLabelText('Responsável'), { target: { value: 'user-tech' } });
     fireEvent.change(screen.getByLabelText('Justificativa administrativa'), { target: { value: 'Justificativa válida' } });
 
@@ -298,7 +304,7 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
           }),
         };
       }
-      if (path === '/users') {
+      if (path.startsWith('/tasks/eligible-assignees?')) {
         return {
           ok: true,
           json: async () => ({
@@ -306,6 +312,7 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
           }),
         };
       }
+      if (path === '/task-uploads/config') return { ok: true, json: async () => ({ data: { maxBytes: 20 * 1024 * 1024 } }) };
       if (path === '/tasks') {
         taskAttempts++;
         if (taskAttempts === 1) {
@@ -332,6 +339,7 @@ describe('Pop-up de Nova Tarefa com Anexos (TaskCreateModal)', () => {
     fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Tarefa com Retry' } });
     fireEvent.change(screen.getByLabelText('Descrição'), { target: { value: 'Descrição detalhada' } });
     fireEvent.change(screen.getByLabelText('Equipe'), { target: { value: 'team-1' } });
+    await screen.findByRole('option', { name: /Técnico/i });
     fireEvent.change(screen.getByLabelText('Responsável'), { target: { value: 'user-tech' } });
     fireEvent.change(screen.getByLabelText('Justificativa administrativa'), { target: { value: 'Justificativa inicial' } });
 

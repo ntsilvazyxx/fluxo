@@ -115,6 +115,17 @@ model Role {
 }
 
 model User {
+  administrativeLeaveAuthorizations TaskAdministrativeLeave[] @relation("AdministrativeLeaveAuthority")
+  administrativeReturnAuthorizations TaskAdministrativeLeave[] @relation("AdministrativeReturnAuthority")
+  administrativeManifestations TaskAdministrativeManifestation[] @relation("AdministrativeManifestationRegistrar")
+  diligencesAuthored TaskDiligence[] @relation("DiligenceAuthor")
+  diligencesReceived TaskDiligence[] @relation("DiligenceRecipient")
+  diligenceEvents TaskDiligenceEvent[]
+  administrativeRulesAuthored AdministrativeRuleVersion[] @relation("RuleAuthor")
+  administrativeRulesApproved AdministrativeRuleVersion[] @relation("RuleApprover")
+  deliberationsRequested TaskDeliberation[] @relation("DeliberationRequester")
+  deliberationsAssigned TaskDeliberation[] @relation("DeliberationAuthority")
+  deliberationEvents TaskDeliberationEvent[]
   id                       String                    @id @db.Char(36)
   name                     String                    @db.VarChar(160)
   emailNormalized          String                    @unique @db.VarChar(254)
@@ -231,6 +242,7 @@ model WorkCalendar {
 }
 
 model CalendarVersion {
+  taskProcessBindings TaskProcessBinding[]
   id                String              @id @db.Char(36)
   calendarId        String              @db.Char(36)
   versionNumber     Int                 @db.UnsignedInt
@@ -280,6 +292,10 @@ model CalendarException {
 }
 
 model Task {
+  administrativeLeaves TaskAdministrativeLeave[]
+  administrativeManifestations TaskAdministrativeManifestation[]
+  diligences TaskDiligence[]
+  processBinding TaskProcessBinding?
   id                   String               @id @db.Char(36)
   publicNumber         BigInt               @unique @default(autoincrement()) @db.UnsignedBigInt
   teamId               String               @db.Char(36)
@@ -299,6 +315,7 @@ model Task {
   cycles               TaskCycle[]          @relation("TaskCycles")
   userPreferences      UserTaskPreference[]
   comments             TaskComment[]        @relation("TaskComments")
+  links                TaskLink[]
   chatConversation     ChatConversation?
 
   @@index([teamId, deletedAt])
@@ -307,9 +324,26 @@ model Task {
   @@map("tasks")
 }
 
+model TaskLink {
+  id        String   @id @db.Char(36)
+  taskId    String   @db.Char(36)
+  url       String   @db.VarChar(2048)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([taskId, createdAt])
+  @@map("task_links")
+}
+
 model TaskCycle {
+  administrativeLeaves TaskAdministrativeLeave[]
+  administrativeManifestations TaskAdministrativeManifestation[]
+  diligences TaskDiligence[]
+  deliberations TaskDeliberation[]
   id                        String           @id @db.Char(36)
   taskId                    String           @db.Char(36)
+  diligenceRuleSetId        String?          @db.Char(36)
   cycleNumber               Int              @db.UnsignedInt
   title                     String           @db.VarChar(255)
   description               String           @db.Text
@@ -328,6 +362,7 @@ model TaskCycle {
   createdAt                 DateTime         @default(now()) @db.DateTime(3)
   updatedAt                 DateTime         @updatedAt @db.DateTime(3)
   task                      Task             @relation("TaskCycles", fields: [taskId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  diligenceRuleSet          DiligenceRuleSet? @relation(fields: [diligenceRuleSetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   currentForTask            Task?            @relation("TaskCurrentCycle")
   subtasks                  Task[]           @relation("CycleSubtasks")
   assignments               TaskAssignment[]
@@ -350,6 +385,7 @@ model TaskCycle {
 }
 
 model TaskAssignment {
+  administrativeLeaves TaskAdministrativeLeave[]
   id                   String               @id @db.Char(36)
   cycleId              String               @db.Char(36)
   userId               String               @db.Char(36)
@@ -452,6 +488,8 @@ model TaskImage {
 }
 
 model TaskAttachment {
+  diligenceLink TaskDiligenceAttachment?
+  deliberationLink TaskDeliberationAttachment?
   id           String               @id @db.Char(36)
   cycleId      String               @db.Char(36)
   uploadedById String               @db.Char(36)
@@ -488,6 +526,277 @@ model StagedUpload {
   @@index([uploadedById, status, expiresAt])
   @@index([status, expiresAt])
   @@map("staged_uploads")
+}
+
+model TaskDeliberation {
+  id String @id @db.Char(36)
+  cycleId String @db.Char(36)
+  requestedById String @db.Char(36)
+  authorityId String @db.Char(36)
+  status String @db.VarChar(24)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  cycle TaskCycle @relation(fields: [cycleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User @relation("DeliberationRequester", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  authority User @relation("DeliberationAuthority", fields: [authorityId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  events TaskDeliberationEvent[]
+
+  @@index([cycleId, createdAt])
+  @@index([authorityId, status])
+  @@map("task_deliberations")
+}
+
+model TaskDeliberationEvent {
+  id String @id @db.Char(36)
+  deliberationId String @db.Char(36)
+  actorId String @db.Char(36)
+  kind String @db.VarChar(24)
+  description String @db.Text
+  reason String @db.Text
+  sequence Int @db.UnsignedInt
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  deliberation TaskDeliberation @relation(fields: [deliberationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  attachments TaskDeliberationAttachment[]
+
+  @@unique([deliberationId, sequence])
+  @@map("task_deliberation_events")
+}
+
+model TaskDeliberationAttachment {
+  eventId String @db.Char(36)
+  attachmentId String @unique @db.Char(36)
+  event TaskDeliberationEvent @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  attachment TaskAttachment @relation(fields: [attachmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([eventId, attachmentId])
+  @@map("task_deliberation_attachments")
+}
+
+model ProcessCategory {
+  id String @id @db.Char(36)
+  name String @unique @db.VarChar(160)
+  types ProcessType[]
+
+  @@map("process_categories")
+}
+
+model ProcessType {
+  id String @id @db.Char(36)
+  categoryId String @db.Char(36)
+  name String @db.VarChar(160)
+  category ProcessCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actions AdministrativeAction[]
+
+  @@unique([categoryId, name])
+  @@map("process_types")
+}
+
+model AdministrativeAction {
+  id String @id @db.Char(36)
+  processTypeId String @db.Char(36)
+  name String @db.VarChar(160)
+  processType ProcessType @relation(fields: [processTypeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  versions AdministrativeRuleVersion[]
+
+  @@unique([processTypeId, name])
+  @@map("administrative_actions")
+}
+
+model AdministrativeRuleVersion {
+  diligences TaskDiligence[]
+  taskBindings TaskProcessBinding[]
+  id String @id @db.Char(36)
+  actionId String @db.Char(36)
+  authorId String @db.Char(36)
+  approvedById String? @db.Char(36)
+  revision Int @db.UnsignedInt
+  status String @db.VarChar(24)
+  analysisDays Int? @db.UnsignedInt
+  unit String @db.VarChar(24)
+  startEvent String @db.VarChar(32)
+  effectiveFrom DateTime? @db.DateTime(3)
+  approvedAt DateTime? @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  reference String @db.VarChar(255)
+  justification String @db.Text
+  pendingDefinition String? @db.Text
+  transitionNotes String? @db.Text
+  suspendOnDispatch Boolean
+  timeoutPolicy String @db.VarChar(32)
+  extensionLimit Int @db.UnsignedInt
+  extensionDays Int? @db.UnsignedInt
+  noticeBeforeDays Int @db.UnsignedInt
+  validityLeadDays Int? @db.UnsignedInt
+  fictional Boolean
+  action AdministrativeAction @relation(fields: [actionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  author User @relation("RuleAuthor", fields: [authorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("RuleApprover", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  steps AdministrativeDiligenceStep[]
+
+  @@unique([actionId, revision])
+  @@unique([actionId, effectiveFrom])
+  @@map("administrative_rule_versions")
+}
+
+model AdministrativeDiligenceStep {
+  id String @id @db.Char(36)
+  ruleVersionId String @db.Char(36)
+  position Int @db.UnsignedInt
+  days Int? @db.UnsignedInt
+  unit String @db.VarChar(24)
+  ruleVersion AdministrativeRuleVersion @relation(fields: [ruleVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([ruleVersionId, position])
+  @@map("administrative_diligence_steps")
+}
+
+model TaskProcessBinding {
+  taskId String @id @db.Char(36)
+  ruleVersionId String @db.Char(36)
+  calendarVersionId String @db.Char(36)
+  incidenceAt DateTime @db.DateTime(3)
+  analysisStartAt DateTime? @db.DateTime(3)
+  originalDeadlineAt DateTime? @db.DateTime(3)
+  validityEndsAt DateTime? @db.DateTime(3)
+  task Task @relation(fields: [taskId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ruleVersion AdministrativeRuleVersion @relation(fields: [ruleVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  calendarVersion CalendarVersion @relation(fields: [calendarVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@map("task_process_bindings")
+}
+
+model DiligenceRuleSet {
+  id                String              @id @db.Char(36)
+  code              String              @db.VarChar(64)
+  name              String              @db.VarChar(160)
+  version           Int                 @default(1) @db.UnsignedInt
+  status            String              @default("APPROVED") @db.VarChar(24)
+  isDefault         Boolean             @default(false)
+  fictional         Boolean             @default(false)
+  maxDiligences     Int                 @db.UnsignedInt
+  suspendOnDispatch Boolean             @default(true)
+  timeoutPolicy     String              @default("RESUME_ON_CLOSE") @db.VarChar(24)
+  effectiveFrom     DateTime            @default(now()) @db.DateTime(3)
+  createdAt         DateTime            @default(now()) @db.DateTime(3)
+  steps             DiligenceRuleStep[]
+  cycles            TaskCycle[]
+  diligences        TaskDiligence[]
+
+  @@unique([code, version])
+  @@map("diligence_rule_sets")
+}
+
+model DiligenceRuleStep {
+  id        String           @id @db.Char(36)
+  ruleSetId String           @db.Char(36)
+  position  Int              @db.UnsignedInt
+  days      Int              @db.UnsignedInt
+  unit      String           @db.VarChar(24)
+  ruleSet   DiligenceRuleSet @relation(fields: [ruleSetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([ruleSetId, position])
+  @@map("diligence_rule_steps")
+}
+
+model TaskDiligence {
+  id String @id @db.Char(36)
+  taskId String @db.Char(36)
+  cycleId String @db.Char(36)
+  ruleVersionId String? @db.Char(36)
+  diligenceRuleSetId String? @db.Char(36)
+  createdById String @db.Char(36)
+  recipientId String? @db.Char(36)
+  recipientName String @db.VarChar(160)
+  recipientType String @db.VarChar(16)
+  recipientEmail String? @db.VarChar(254)
+  status String @db.VarChar(24)
+  ordinal Int? @db.UnsignedInt
+  days Int @db.UnsignedInt
+  unit String @db.VarChar(24)
+  sentAt DateTime? @db.DateTime(3)
+  dueAt DateTime? @db.DateTime(3)
+  responseAt DateTime? @db.DateTime(3)
+  receivedAt DateTime? @db.DateTime(3)
+  suspendFrom DateTime? @db.DateTime(3)
+  suspendUntil DateTime? @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  task Task @relation(fields: [taskId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  cycle TaskCycle @relation(fields: [cycleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ruleVersion AdministrativeRuleVersion? @relation(fields: [ruleVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  diligenceRuleSet DiligenceRuleSet? @relation(fields: [diligenceRuleSetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User @relation("DiligenceAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recipient User? @relation("DiligenceRecipient", fields: [recipientId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  events TaskDiligenceEvent[]
+
+  @@unique([cycleId, ordinal])
+  @@index([taskId])
+  @@map("task_diligences")
+}
+
+model TaskDiligenceEvent {
+  id String @id @db.Char(36)
+  diligenceId String @db.Char(36)
+  actorId String @db.Char(36)
+  kind String @db.VarChar(24)
+  details String @db.Text
+  officialReference String? @db.VarChar(255)
+  occurredAt DateTime @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  diligence TaskDiligence @relation(fields: [diligenceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  attachments TaskDiligenceAttachment[]
+
+  @@map("task_diligence_events")
+}
+
+model TaskDiligenceAttachment {
+  eventId String @db.Char(36)
+  attachmentId String @unique @db.Char(36)
+  event TaskDiligenceEvent @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  attachment TaskAttachment @relation(fields: [attachmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([eventId, attachmentId])
+  @@map("task_diligence_attachments")
+}
+
+model TaskAdministrativeLeave {
+  id String @id @db.Char(36)
+  taskId String @db.Char(36)
+  cycleId String @db.Char(36)
+  assignmentId String @db.Char(36)
+  authorityId String @db.Char(36)
+  returnAuthorityId String? @db.Char(36)
+  type String @db.VarChar(24)
+  reference String @db.VarChar(255)
+  reason String @db.Text
+  returnReason String? @db.Text
+  startAt DateTime @db.DateTime(3)
+  plannedReturnAt DateTime @db.DateTime(3)
+  returnedAt DateTime? @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  task Task @relation(fields: [taskId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  cycle TaskCycle @relation(fields: [cycleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignment TaskAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  authority User @relation("AdministrativeLeaveAuthority", fields: [authorityId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  returnAuthority User? @relation("AdministrativeReturnAuthority", fields: [returnAuthorityId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([taskId, startAt])
+  @@map("task_administrative_leaves")
+}
+
+model TaskAdministrativeManifestation {
+  id             String   @id @db.Char(36)
+  taskId         String   @db.Char(36)
+  cycleId        String   @db.Char(36)
+  registeredById String   @db.Char(36)
+  reference      String   @db.VarChar(255)
+  description    String   @db.Text
+  occurredAt     DateTime @db.DateTime(3)
+  createdAt      DateTime @default(now()) @db.DateTime(3)
+  task           Task     @relation(fields: [taskId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  cycle          TaskCycle @relation(fields: [cycleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  registeredBy   User     @relation("AdministrativeManifestationRegistrar", fields: [registeredById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([taskId, occurredAt])
+  @@map("task_administrative_manifestations")
 }
 
 model TaskFileGate {

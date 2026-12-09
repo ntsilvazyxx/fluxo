@@ -126,7 +126,7 @@ export function createTaskFileService({ prisma, config, storage, scanner, now = 
       await critical(async (tx) => {
         await lockQuota(tx);
         assertCurrent(await tx.taskFile.findUnique({ where: { id } }), 'RECEIVING');
-        if (await tx.taskFile.count({ where: { state: 'SCANNING' } }) >= config.taskFileScanners) {
+        if (await tx.taskFile.count({ where: { state: 'SCANNING', expiresAt: { gt: now() } } }) >= config.taskFileScanners) {
           throw quota('TASK_FILE_SCANNER_BUSY');
         }
         await tx.taskFile.update({ where: { id }, data: {

@@ -18,7 +18,7 @@ describe('anexos e staging isolados com arquivos sintéticos', { skip: process.e
     const r = await call('manager', 'get', `/task-uploads/tasks/${taskId}`); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.data.attachments;
   };
   before(async () => {
-    ({ prisma } = await testDatabase()); data = await fixtures(prisma); app = createIntegrationApp({ prisma });
+    ({ prisma } = await testDatabase()); data = await fixtures(prisma); app = createIntegrationApp({ prisma, config: { attachmentTechnicalMaxBytes: 20 * 1024 * 1024 } });
     for (const role of ['manager', 'technician', 'outsider']) {
       const r = await request(app).post('/api/v1/auth/login').send({ email: data.users[role].emailNormalized, password: data.password }); assert.equal(r.status, 200); tokens[role] = r.body.data.accessToken;
     }
@@ -29,6 +29,37 @@ describe('anexos e staging isolados com arquivos sintéticos', { skip: process.e
     const attachments = await list(result.body.data.task.id); assert.equal(attachments.length, 1); assert.equal(attachments[0].origin, 'INITIAL'); assert.match(attachments[0].checksum, /^[a-f0-9]{64}$/);
     assert.equal((await prisma.stagedUpload.findUniqueOrThrow({ where: { id: staged.id } })).status, 'CLAIMED');
     const download = await call('technician', 'get', `/task-uploads/${attachments[0].id}/content`); assert.equal(download.status, 200); assert.deepEqual(download.body, png);
+  });
+  it('Bloco 01: múltiplos anexos com metadados, publicação, Kanban e remoção auditada', async () => {
+    const cfg = await call('manager', 'get', '/task-uploads/config');
+    const limit = 20 * 1024 * 1024;
+    assert.equal(cfg.body.data.maxBytes, limit);
+    const oversized = await request(app).post('/api/v1/task-uploads/staged')
+      .set('authorization', 'Bearer ' + tokens.manager)
+      .attach('attachment', Buffer.alloc(limit + 1), { filename: 'limite.png', contentType: 'image/png' });
+    assert.equal(oversized.status, 413);
+    const uploads = [await stage(), await stage()];
+    const result = await create(uploads.map(({ id }) => id));
+    assert.equal(result.status, 201);
+    const task = result.body.data.task;
+    const items = await list(task.id);
+    assert.equal(items.length, 2);
+    assert.ok(items.every((item) => item.origin === 'INITIAL' && item.verificationStatus === 'VERIFIED' &&
+      item.uploadedBy.id === data.users.manager.id && item.sizeBytes === png.length && item.createdAt));
+    const files = await prisma.taskAttachment.findMany({ where: { cycle: { taskId: task.id } } });
+    const stages = await prisma.stagedUpload.findMany({ where: { id: { in: uploads.map(({ id }) => id) } } });
+    assert.deepEqual(files.map(({ storageKey }) => storageKey).sort(), stages.map(({ stagingKey }) => stagingKey).sort());
+    assert.equal(await prisma.taskFile.count({ where: { storageKey: { in: files.map(({ storageKey }) => storageKey) }, state: 'PUBLISHED' } }), 2);
+    const getBoard = () => call('manager', 'get', '/kanban?teamId=' + data.team.id);
+    const board = await getBoard();
+    assert.equal(board.body.data.tasks.find(({ id }) => id === task.id).attachmentCount, 2);
+    const path = '/task-uploads/' + items[0].id;
+    const remove = (role) => call(role, 'delete', path, { reason: 'Validação da remoção de arquivo fictício' });
+    assert.equal((await remove('technician')).status, 403);
+    assert.equal((await remove('manager')).status, 200);
+    assert.equal((await call('technician', 'get', path + '/content')).status, 404);
+    assert.equal((await getBoard()).body.data.tasks.find(({ id }) => id === task.id).attachmentCount, 1);
+    assert.equal(await prisma.auditEvent.count({ where: { entityId: items[0].id, action: 'TASK_ATTACHMENT_DELETED' } }), 1);
   });
   it('nega acesso anônimo e IDOR de anexos e listagem fora da equipe', async () => {
     const staged = await stage(); const result = await create([staged.id]); assert.equal(result.status, 201);

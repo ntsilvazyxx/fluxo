@@ -163,7 +163,7 @@ describe('Integração do Modal de Detalhes no Kanban (Fase 4)', () => {
           json: async () => ({ data: { attachments: [] } }),
         };
       }
-      if (path === '/teams' || path === '/users') {
+      if (path === '/teams' || path === '/users' || path.startsWith('/tasks/eligible-assignees?')) {
         return {
           ok: true,
           json: async () => ({ data: { teams: [], users: [] } }),
