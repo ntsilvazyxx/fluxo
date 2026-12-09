@@ -518,3 +518,16 @@ A auditoria de encerramento bloqueou a publicação por senhas de fixture alcan�
 ### Candidato saneado e validação autenticada
 
 A validação autenticada dos quatro perfis no original foi executada com contas temporárias auditadas. Administrador e Secretário baixaram os três anexos sintéticos com SHA-256 conferido. Gestor e Técnico receberam as recusas previstas pelo escopo. Ao encerrar, as contas foram desativadas e as sessões revogadas. O candidato local foi reconstruído a partir da ponta remota da feature, sem trazer como ancestrais os commits contaminados. Consulte o relatório final para a decisão de publicação e pendências.
+
+### Retomada Antigravity e Contenção Final HML — 09/12/2026
+
+- **Checkpoint recuperado do Codex:** candidato limpo `saneamento/fluxo-20261209` (`4bc1c6428a8addd5119cf711981726068cb7e5b0`, fast-forward sobre `dfd24ba`), referência privada preservada em `refs/backup/private/fluxo-pre-saneamento-20261209` (`20204f56bdeac481bda043156c7d5471514590be`), evidências em `C:\Projetos\Fluxo-Backups-3306\m22-original-20261209-124337` e `C:\Projetos\Fluxo-Backups-3306\m22-original-20261209-141708`.
+- **Contenção das 17 contas anteriores (Codex, `3306`):** `7` em `seaf_gestao_functional`, `9` em `seaf_gestao_recovery` e `1` em `seaf_gestao_test_v21`, com `8` sessões revogadas e `0` correspondências remanescentes.
+- **Contenção das 20 contas HML (Antigravity, `3307`, `correlationId=6ded4fbd-b6a6-414e-b055-235752513cfb`):**
+  - Backups pré-saneamento gerados sob TLS 1.3 (`seaf_gestao_hml_test-pre-saneamento.sql` `11.809.961` bytes SHA-256 `2f2db324e8cdb11467bc466c725f6da9063665960cb1c4e3d90ecedcb0f8fd56`; `seaf_hml_ref_block02-pre-saneamento.sql` `8.672.151` bytes SHA-256 `ba7bb2b409473c22673115fbd8be8d42f8b08949c36b6a8959cd0b1c55e2c592`).
+  - `seaf_gestao_hml_test`: `13` contas sintéticas rotacionadas (Argon2id CSPRNG), `13` sessões revogadas, `0` tokens ativos, `13` eventos `SECURITY_CREDENTIAL_ROTATED`.
+  - `seaf_hml_ref_block02`: `7` contas sintéticas rotacionadas, `0` sessões, `0` tokens, `7` eventos `SECURITY_CREDENTIAL_ROTATED`.
+  - `seaf_gestao_hml` (principal): intocado (`0` correspondências).
+  - **Revalidação pós-rotação:** `0` correspondências em `seaf_gestao_hml` (10 contas), `seaf_gestao_hml_test` (953 contas) e `seaf_hml_ref_block02` (611 contas); `0` sessões órfãs. Instância `3307` encerrada ao término.
+- **Validação autenticada original (`encerramento-original-autenticado.json`):** concluída pelo Codex nos 4 perfis (`ADMIN_MASTER`, `SECRETARY`, `MANAGER`, `TECHNICIAN`), incluindo os 3 anexos físicos válidos e desativação integral das contas temporárias (`active=0`, `activeSessions=0`, `activeResetTokens=0`).
+- **Anexos históricos e pendências institucionais:** `35` anexos ativos publicados (`3` objetos físicos validados, `32` pendentes de recuperação do storage histórico, `7` objetos históricos HML preservados separadamente); `5` divergências normativas e atualização retroativa permanecem como pendências institucionais.

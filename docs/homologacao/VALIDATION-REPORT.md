@@ -343,3 +343,14 @@ O login do frontend, a saúde e a prontidão da API original responderam HTTP 20
 ### Validação autenticada no original
 
 A API original em 3010 aprovou quatro logins e confirmou os perfis. Listagem, Kanban e histórico responderam para os quatro. Administrador e Secretário consultaram o detalhe e os links da tarefa sintética e fizeram seis downloads HTTP 200, com MIME, tamanho, SHA-256 e cache privado conferidos. Gestor e Técnico sem vínculo receberam HTTP 404 nesse detalhe, nos links e nos downloads. Técnico recebeu HTTP 403 no dashboard e na visão geral de diligências. As contagens de tarefas e anexos se mantiveram, e a campanha encerrou com zero contas temporárias ativas, zero sessões ativas, zero tokens de recuperação pendentes e oito eventos de auditoria. O SMTP permaneceu desativado.
+
+### Validação do candidato a partir de um checkout limpo
+
+Prisma Validate e Generate, build e git diff --check passaram. A campanha offline passou em 713 testes de backend e 263 de frontend. O ESLint registrou zero erros e sete avisos preexistentes. A campanha em schema descartável, por TLS e com ClamAV ativo, passou em 117 de 117 testes nas 14 suítes em uma única execução, sem casos ignorados. A importação de referência foi exclusiva no banco de teste. O manifesto dos 21 checksums originais e o SHA-256 da M22 coincidem com os do aceite. O executor e o manifesto da M22 preservaram seus hashes.
+
+## Encerramento Definitivo (Antigravity) — 09/12/2026
+
+- **Candidato Git limpo:** `4bc1c64` (código/testes/migrações íntegros e aprovados: `117/117` testes conectados em `14` suítes, `713` backend offline, `263` frontend, Prisma Validate/Generate, ESLint `0` erros e Build aprovados).
+- **Contenção HML (`3307`):** `20` contas sintéticas rotacionadas (`13` em `seaf_gestao_hml_test` com `13` sessões revogadas; `7` em `seaf_hml_ref_block02`), `seaf_gestao_hml` preservado sem escritas (`0` correspondências), revalidação final com `0` correspondências remanescentes.
+- **Validação autenticada (`:3010`/`:5173`):** `4` perfis validados (`encerramento-original-autenticado.json`), contas temporárias desativadas (`active=0`, `activeSessions=0`).
+- **Pendências preservadas:** `32` anexos históricos sem objeto físico no storage original, `5` divergências normativas e decisão sobre atualização retroativa.
