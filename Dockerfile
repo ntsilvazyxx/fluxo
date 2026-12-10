@@ -15,6 +15,7 @@ FROM deps AS frontend-builder
 ARG VITE_API_URL=/api/v1
 ENV VITE_API_URL=${VITE_API_URL}
 COPY frontend ./frontend
+COPY docs/sdds/assets/logomarca-seaf-original.png ./docs/sdds/assets/logomarca-seaf-original.png
 RUN npm run build --workspace frontend
 
 # Stage 3: Generate Prisma Client for backend
