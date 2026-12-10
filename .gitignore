@@ -1,5 +1,6 @@
 node_modules/
 dist/
+release/
 coverage/
 backend/generated/
 backend/storage/
@@ -7,6 +8,7 @@ backend/storage/
 .env.*
 !.env.example
 !.env.production.example
+!.env.vm.example
 .seaf-local.env
 .seaf-pids.json
 *.log
