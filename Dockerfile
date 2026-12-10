@@ -21,6 +21,7 @@ RUN npm run build --workspace frontend
 FROM deps AS backend-builder
 COPY backend/prisma ./backend/prisma
 COPY backend/prisma.config.js ./backend/
+COPY backend/src/infrastructure/database/connection-policy.js ./backend/src/infrastructure/database/connection-policy.js
 RUN JWT_ACCESS_SECRET=build_placeholder_32bytes_minimum_value npm run prisma:generate --workspace backend
 
 # Stage 4: Production API image (non-root)
