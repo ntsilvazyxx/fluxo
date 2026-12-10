@@ -76,6 +76,28 @@ function buildClient(source) {
   return dist;
 }
 
+function configureWindowsVm(server) {
+  const template = join(server, '.env.vm.example');
+  const port = 3010;
+  const url = `https://fluxo.instituicao.local:${port}`;
+  const settings = {
+    PORT: port,
+    TRUST_PROXY: '0',
+    APP_BASE_URL: url,
+    CORS_ORIGINS: url,
+    DB_TLS_CA_FILE: 'C:/Fluxo/tls/mariadb-ca.pem',
+    IMAGE_STORAGE_PATH: 'C:/Fluxo/data/images',
+    ATTACHMENT_STORAGE_PATH: 'C:/Fluxo/data/attachments',
+    CHAT_ATTACHMENT_STORAGE_PATH: 'C:/Fluxo/data/chat-attachments',
+    CLAMSCAN_PATH: 'C:/ClamAV/clamscan.exe',
+    CLAMAV_DB_PATH: 'C:/Fluxo/clamav/database',
+  };
+  const content = readFileSync(template, 'utf8').replace(/^([A-Z][A-Z0-9_]*)=[^\r\n]*/gm, (line, name) => (
+    Object.hasOwn(settings, name) ? `${name}=${settings[name]}` : line
+  ));
+  writeFileSync(template, content, 'utf8');
+}
+
 function publish(packageDir, output, filename) {
   mkdirSync(output, { recursive: true });
   const stage = mkdtempSync(join(output, '.fluxo-'));
@@ -157,26 +179,32 @@ export function createRelease() {
     for (const name of serverPaths) {
       cpSync(join(source, name), join(server, name), { recursive: true });
     }
+    configureWindowsVm(server);
     for (const name of ['start.bat', 'stop.bat']) {
       cpSync(join(source, 'scripts', 'windows', name), join(packageDir, name));
     }
 
     writeFileSync(join(packageDir, 'RELEASE-WINDOWS.txt'), [
-      'FLUXO - SEAF | Release Windows',
+      'FLUXO - SEAF | Release para VM Windows',
       `Commit: ${commit}`,
       '',
       'Requisitos: Node.js >=22.12, npm >=10, MariaDB 10.11, TLS e ClamAV.',
-      'Em server, crie um .env proprio a partir de .env.vm.example.',
+      'Na VM, extraia o ZIP em uma pasta como C:\\Fluxo\\app.',
+      'Em server, crie um .env proprio a partir do modelo Windows .env.vm.example.',
       'Configure NODE_ENV=production, o banco, TLS, os scanners e o armazenamento persistente.',
-      'No Windows, use caminhos absolutos para imagens e anexos fora da pasta de release.',
+      'Mantenha os dados, certificados e a base de assinaturas do ClamAV fora da pasta da release.',
+      'Crie .seaf-task-files-volume em ATTACHMENT_STORAGE_PATH com o valor de TASK_FILE_VOLUME_ID.',
+      'Em DATABASE_URL, use a identidade do servidor MariaDB presente no certificado dele.',
       'Em server, execute npm ci --include=dev e npm run prisma:generate.',
+      'A instalacao usa o registro npm ou o cache disponivel na VM.',
       'Aplique as migracoes apenas pelo procedimento autorizado do S07.',
       'Leia server/docs/DEPLOYMENT-RUNBOOK.md e server/docs/MARIADB-TLS-S07.md.',
       'Execute start.bat para servir client e a API em /api/v1 na mesma porta (PORT).',
       'Em producao, defina RELEASE_TLS_CERT e RELEASE_TLS_KEY em server/.env.',
       'Use caminhos para o certificado PEM e a chave PEM existentes no destino.',
       'A escuta padrao e 127.0.0.1. Defina RELEASE_WEB_HOST para publicar em outro endereco.',
-      'A URL de acesso deve corresponder a APP_BASE_URL e CORS_ORIGINS.',
+      'Para acesso de outra maquina, configure o DNS, o certificado e a regra de entrada da porta no firewall da VM.',
+      'Use a mesma URL HTTPS, incluindo a porta se diferente de 443, em APP_BASE_URL e CORS_ORIGINS.',
       'Execute stop.bat para encerrar a instancia. Consulte os logs em .fluxo-runtime.',
       'Valide /api/v1/health e /api/v1/health/ready na URL anunciada por start.bat.',
       'Com um proxy HTTPS ja configurado, use npm run start --workspace backend em server.',
