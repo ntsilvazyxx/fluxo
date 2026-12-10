@@ -47,7 +47,7 @@ jobs:
           fi
 
       - name: Audit runtime dependencies
-        run: npm audit --omit=dev --package-lock-only --audit-level=high
+        run: node scripts/ci-audit.mjs
 
       - name: Docker smoke build (API & Web)
         run: |
