@@ -339,7 +339,6 @@ export function createLocalChatAttachmentStorage({
         if (signal?.aborted) interrupt();
         else signal?.addEventListener('abort', interrupt, { once: true });
         const timer = setTimeout(interrupt, timeoutMs);
-        timer.unref();
         try {
           const hash = createHash('sha256');
           let sizeBytes = 0;
