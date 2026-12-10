@@ -102,26 +102,33 @@ describe('chat de comentários e atividades (TaskComment)', () => {
             if (where.id && t.id !== where.id) return false;
 
             // Escopo de equipes e papéis
-            if (where.team?.managers?.some) {
-              const cond = where.team.managers.some;
-              if (cond.userId === 'mgr-alpha' && t.teamId !== 'team-alpha') return false;
-              if (cond.userId === 'mgr-beta' && t.teamId !== 'team-beta') return false;
-            }
-
-            if (where.currentCycle?.assignments?.some) {
-              const cond = where.currentCycle.assignments.some;
-              const hasAssignment = t.currentCycle.assignments.some((a) => {
-                if (a.userId !== cond.userId) return false;
-                if (cond.OR) {
-                  return cond.OR.some((clause) => {
-                    if (clause.endedAt === null) return a.endedAt === null;
-                    if (clause.endReason) return a.endReason === clause.endReason;
-                    return false;
-                  });
-                }
-                return true;
-              });
-              if (!hasAssignment) return false;
+            const matchesScope = (cond) => {
+              if (cond.team?.managers?.some) {
+                const c = cond.team.managers.some;
+                if (c.userId === 'mgr-alpha' && t.teamId !== 'team-alpha') return false;
+                if (c.userId === 'mgr-beta' && t.teamId !== 'team-beta') return false;
+              }
+              if (cond.currentCycle?.assignments?.some) {
+                const c = cond.currentCycle.assignments.some;
+                const hasAssignment = t.currentCycle.assignments.some((a) => {
+                  if (a.userId !== c.userId) return false;
+                  if (c.OR) {
+                    return c.OR.some((clause) => {
+                      if (clause.endedAt === null) return a.endedAt === null;
+                      if (clause.endReason) return a.endReason === clause.endReason;
+                      return false;
+                    });
+                  }
+                  return true;
+                });
+                if (!hasAssignment) return false;
+              }
+              return true;
+            };
+            if (where.OR) {
+              if (!where.OR.some(matchesScope)) return false;
+            } else if (!matchesScope(where)) {
+              return false;
             }
 
             return true;

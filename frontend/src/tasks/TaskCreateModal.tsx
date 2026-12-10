@@ -120,7 +120,10 @@ export function TaskCreateForm({
   }, [loadOptions, request]);
 
   useEffect(() => {
-    if (!selectedTeamId) return;
+    if (!selectedTeamId) {
+      setAssignees({ teamId: '', users: [] });
+      return;
+    }
     let active = true;
     void request(`/tasks/eligible-assignees?teamId=${encodeURIComponent(selectedTeamId)}`)
       .then(async (response) => {
@@ -369,13 +372,14 @@ export function TaskCreateForm({
         />
       </FormField>
 
-      <div className="grid gap-2.5 sm:grid-cols-2">
+      <div className="grid gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 sm:grid-cols-2">
         <FormField label="Equipe">
           <select
             aria-label="Equipe"
             name="teamId"
             required
-            className="field"
+            value={selectedTeamId}
+            className="field border-slate-300 bg-white font-medium text-slate-800 shadow-sm transition-colors hover:border-brand-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-500/20"
             onChange={(event) => {
               setSelectedTeamId(event.target.value);
               setSelectedUserId('');
@@ -393,8 +397,22 @@ export function TaskCreateForm({
         </FormField>
 
         <FormField label="Responsável">
-          <select aria-label="Responsável" name="userId" required className="field" value={selectedUserId} onChange={(event) => setSelectedUserId(event.target.value)}>
-            <option value="">Selecione o responsável</option>
+          <select
+            aria-label="Responsável"
+            name="userId"
+            required
+            disabled={!selectedTeamId || (assignees.teamId === selectedTeamId && eligibleUsers(selectedTeamId).length === 0)}
+            className="field border-slate-300 bg-white font-medium text-slate-800 shadow-sm transition-colors hover:border-brand-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-500/20 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+            value={selectedUserId}
+            onChange={(event) => setSelectedUserId(event.target.value)}
+          >
+            <option value="">
+              {!selectedTeamId
+                ? 'Selecione uma equipe primeiro'
+                : assignees.teamId === selectedTeamId && eligibleUsers(selectedTeamId).length === 0
+                  ? 'Nenhum usuário vinculado a esta equipe'
+                  : 'Selecione o responsável'}
+            </option>
             {eligibleUsers(selectedTeamId).map((item) => (
               <option value={item.id} key={item.id}>
                 {item.name} · {getRoleLabel(item.role)} · {item.activeCount} ativas
@@ -403,16 +421,21 @@ export function TaskCreateForm({
           </select>
         </FormField>
 
+        {selectedTeamId && assignees.teamId === selectedTeamId && eligibleUsers(selectedTeamId).length === 0 && (
+          <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 sm:col-span-2">
+            Esta equipe ainda não possui usuários vinculados. Vincule membros ou gestores em Equipes antes de atribuir.
+          </p>
+        )}
         {selectedAssignee?.overloaded && <p role="status" className="text-sm text-amber-800 sm:col-span-2">O responsável tem {selectedAssignee.activeCount} atribuições ativas. Você pode continuar o encaminhamento.</p>}
       </div>
 
-      <div className="grid gap-2.5 sm:grid-cols-3">
+      <div className="grid gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 sm:grid-cols-3">
         <FormField label="Prioridade">
           <select
             aria-label="Prioridade"
             name="priority"
             defaultValue="NORMAL"
-            className="field"
+            className="field border-slate-300 bg-white font-medium text-slate-800 shadow-sm transition-colors hover:border-brand-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-500/20"
           >
             <option value="LOW">Baixa</option>
             <option value="NORMAL">Normal</option>
@@ -426,7 +449,7 @@ export function TaskCreateForm({
             aria-label="Prazo para aceite"
             name="acceptanceDurationMinutes"
             defaultValue="240"
-            className="field"
+            className="field border-slate-300 bg-white font-medium text-slate-800 shadow-sm transition-colors hover:border-brand-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-500/20"
           >
             {acceptanceOptions.map(([value, label]) => (
               <option key={value} value={String(value)}>
@@ -441,7 +464,7 @@ export function TaskCreateForm({
             aria-label="Prazo de execução"
             name="executionDurationMinutes"
             defaultValue="1440"
-            className="field"
+            className="field border-slate-300 bg-white font-medium text-slate-800 shadow-sm transition-colors hover:border-brand-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-500/20"
           >
             {executionOptions.map(([value, label]) => (
               <option key={value} value={String(value)}>

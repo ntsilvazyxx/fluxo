@@ -323,7 +323,7 @@ export function TaskCard({
         </div>}
         <div className={`mt-2 space-y-1 text-xs ${colorConfig.mutedClass}`}>
           <p className="truncate" title={task.team?.name ?? 'Sem equipe'}>
-            {task.team?.name ?? 'Sem equipe'}
+            {task.fromDifferentTeam ? `Equipe de origem: ${task.team?.name ?? 'Sem equipe'}` : (task.team?.name ?? 'Sem equipe')}
           </p>
           <p className="flex min-w-0 items-center gap-1.5">
             <UserRound size={12} className="shrink-0" />

@@ -43,6 +43,9 @@ describe('Kanban unificado - escopo pessoal e filtros no MariaDB', { skip: proce
     assert.equal(result.status, 200); tasks.completed = result.body.data.task;
     tasks.manager = await create('manager', data.team.id, 'Gestor pessoal', data.users.manager);
     tasks.secretary = await create('secretary', data.team.id, 'Secretário pessoal', data.users.secretary);
+    await prisma.teamMember.create({ data: {
+      id: randomUUID(), teamId: data.team.id, userId: data.users.admin.id, joinedAt: new Date(),
+    } });
     tasks.admin = await create('admin', data.team.id, 'Admin pessoal', data.users.admin);
     tasks.foreign = await create('secretary', foreign.team.id, 'Outra equipe');
   });

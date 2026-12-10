@@ -18,7 +18,12 @@ const notFound = () => new AppError(404, 'TASK_NOT_FOUND', 'Tarefa não encontra
 const scopeWhere = (actor) => {
   if (['ADMIN_MASTER', 'SECRETARY'].includes(actor.roleCode)) return {};
   if (actor.roleCode === 'MANAGER') {
-    return { team: { managers: { some: { userId: actor.userId, endedAt: null } } } };
+    return {
+      OR: [
+        { team: { managers: { some: { userId: actor.userId, endedAt: null } } } },
+        { currentCycle: { assignments: { some: { userId: actor.userId, OR: [{ endedAt: null }, { endReason: 'COMPLETED' }] } } } },
+      ],
+    };
   }
   return {
     currentCycle: {
@@ -35,7 +40,7 @@ async function canManageTeam(client, actor, teamId) {
   }));
 }
 
-async function eligibleAssignee(client, userId, teamId, actorId) {
+async function eligibleAssignee(client, userId, teamId) {
   const user = await client.user.findFirst({
     where: { id: userId, isActive: true, deletedAt: null },
     include: {
@@ -44,8 +49,7 @@ async function eligibleAssignee(client, userId, teamId, actorId) {
       managedTeams: { where: { teamId, endedAt: null } },
     },
   });
-  const globalSelf = user?.id === actorId && ['SECRETARY', 'ADMIN_MASTER'].includes(user?.role.code);
-  return user && (user.memberships.length || user.managedTeams.length || globalSelf) ? user : null;
+  return user && (user.memberships.length || user.managedTeams.length) ? user : null;
 }
 
 export const createSubtaskService = ({ prisma }) => ({

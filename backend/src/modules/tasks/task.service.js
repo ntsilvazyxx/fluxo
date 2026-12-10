@@ -17,7 +17,14 @@ const missing = () => new AppError(404, 'TASK_NOT_FOUND', 'Tarefa não encontrad
 const conflict = (code, message) => new AppError(409, code, message);
 export const scopeWhere = (actor) => {
   if (['ADMIN_MASTER','SECRETARY'].includes(actor.roleCode)) return {};
-  if (actor.roleCode === 'MANAGER') return { team: { managers: { some: { userId: actor.userId, endedAt: null } } } };
+  if (actor.roleCode === 'MANAGER') {
+    return {
+      OR: [
+        { team: { managers: { some: { userId: actor.userId, endedAt: null } } } },
+        { currentCycle: { assignments: { some: { userId: actor.userId, OR: [{ endedAt: null }, { endReason: 'COMPLETED' }] } } } },
+      ],
+    };
+  }
   return { currentCycle: { assignments: { some: { userId: actor.userId, OR: [{ endedAt: null }, { endReason: 'COMPLETED' }] } } } };
 };
 const includeCurrent = { team: true, createdBy: { select: { id: true, name: true } }, currentCycle: { include: { assignments: { include: { user: true }, orderBy: { assignedAt: 'desc' } } } } };
@@ -231,11 +238,28 @@ async function reportOverload(tx, taskId, cycle, teamId, assigneeId, assignmentI
 export const createTaskService = ({ prisma, attachmentService, chatService = createChatService({ prisma }), chatLockService = createChatLockService({ prisma }) }) => ({
   async list(actor, filters, mode = 'all') {
     const now = new Date();
-    const where = { deletedAt: null, AND: [scopeWhere(actor)] };
+    const historyParticipation = mode === 'history' ? (filters.participation ?? 'current') : 'current';
+    const baseScope = mode === 'history' && historyParticipation !== 'current'
+      ? {
+          OR: [
+            scopeWhere(actor),
+            { cycles: { some: { assignments: { some: { userId: actor.userId } } } } },
+          ],
+        }
+      : scopeWhere(actor);
+    const where = { deletedAt: null, AND: [baseScope] };
     const responsibility = (userId) => ({ assignments: { some: { userId, OR: [{ endedAt: null }, { endReason: 'COMPLETED' }] } } });
     // Compose constraints: filters must never replace scope, mode or one another.
     if (mode === 'kanban') where.AND.push({ currentCycle: { status: { in: ACTIVE_STATUSES } } });
-    if (mode === 'history') where.AND.push({ currentCycle: { status: { in: TERMINAL_STATUSES } } });
+    if (mode === 'history') {
+      if (historyParticipation === 'historical') {
+        where.AND.push({
+          cycles: { some: { assignments: { some: { userId: actor.userId, endedAt: { not: null }, endReason: { not: 'COMPLETED' } } } } },
+        });
+      } else if (historyParticipation === 'current') {
+        where.AND.push({ currentCycle: { status: { in: TERMINAL_STATUSES } } });
+      }
+    }
     if (mode === 'mine') where.AND.push({ currentCycle: responsibility(actor.userId) });
     if (filters.teamId) where.teamId = filters.teamId;
     const cycleFilter = {};
@@ -287,7 +311,33 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
       for (const row of grouped) linkCounts.set(row.taskId, row._count._all);
     }
     const indicators = await administrativeIndicators(prisma, tasks);
-    return { tasks: tasks.map((task) => ({ ...presentTask(task), ...indicators.get(task.currentCycleId), attachmentCount: attachmentCounts.get(task.id) ?? 0, linkCount: linkCounts.get(task.id) ?? 0 })), meta: { page: filters.page, pageSize: filters.pageSize, total, totalPages: Math.ceil(total / filters.pageSize) } };
+    let activeTeamIds = null;
+    if (tasks.length && prisma.teamMember && prisma.teamManager) {
+      const [mLinks, gLinks] = await Promise.all([
+        prisma.teamMember.findMany({ where: { userId: actor.userId, leftAt: null }, select: { teamId: true } }),
+        prisma.teamManager.findMany({ where: { userId: actor.userId, endedAt: null }, select: { teamId: true } }),
+      ]);
+      activeTeamIds = new Set([...mLinks.map((x) => x.teamId), ...gLinks.map((x) => x.teamId)]);
+    }
+    return {
+      tasks: tasks.map((task) => {
+        const currentAssignments = task.currentCycle?.assignments ?? [];
+        const completedByMe = task.currentCycle?.status === 'COMPLETED' && currentAssignments.some(
+          (a) => a.userId === actor.userId && (a.endedAt === null || a.endReason === 'COMPLETED'),
+        );
+        const currentAssignee = currentAssignments.some((a) => a.userId === actor.userId && a.endedAt === null);
+        const participationKind = completedByMe ? 'COMPLETED_BY_ME' : (currentAssignee ? 'CURRENT_ASSIGNEE' : 'HISTORICAL');
+        return {
+          ...presentTask(task),
+          ...indicators.get(task.currentCycleId),
+          attachmentCount: attachmentCounts.get(task.id) ?? 0,
+          linkCount: linkCounts.get(task.id) ?? 0,
+          fromDifferentTeam: Boolean(activeTeamIds && activeTeamIds.size > 0 && task.teamId && !activeTeamIds.has(task.teamId)),
+          ...(mode === 'history' ? { participationKind } : {}),
+        };
+      }),
+      meta: { page: filters.page, pageSize: filters.pageSize, total, totalPages: Math.ceil(total / filters.pageSize) },
+    };
   },
 
   async linkAvailability() {
@@ -349,7 +399,6 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
         OR: [
           { memberships: { some: { teamId, leftAt: null } } },
           { managedTeams: { some: { teamId, endedAt: null } } },
-          ...(['SECRETARY', 'ADMIN_MASTER'].includes(actor.roleCode) ? [{ id: actor.userId }] : []),
         ],
       },
       select: { id: true, name: true, isActive: true, role: { select: { code: true, label: true } } },
@@ -483,8 +532,7 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
       if (!team.isActive) throw new AppError(409, 'TEAM_INACTIVE', 'A equipe está inativa e não aceita novos encaminhamentos.');
       if (!(await canManageTeam(tx, request.auth, team.id))) throw new AppError(404, 'TEAM_NOT_FOUND', 'Equipe não encontrada.');
       const responsible=await tx.user.findFirst({where:{id:input.userId,isActive:true,deletedAt:null},include:{role:true,memberships:{where:{teamId:team.id,leftAt:null}},managedTeams:{where:{teamId:team.id,endedAt:null}}}});
-      const selfGlobal=responsible?.id===request.auth.userId&&['SECRETARY','ADMIN_MASTER'].includes(responsible?.role.code);
-      if(!responsible||(!responsible.memberships.length&&!responsible.managedTeams.length&&!selfGlobal))throw new AppError(422,'ASSIGNEE_NOT_ELIGIBLE','Responsável não elegível para a equipe.');
+      if(!responsible||(!responsible.memberships.length&&!responsible.managedTeams.length))throw new AppError(422,'ASSIGNEE_NOT_ELIGIBLE','Responsável não elegível para a equipe.');
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${responsible.id} FOR UPDATE`;
       const taskId=randomUUID(), cycleId=randomUUID(), assignmentId=randomUUID(), now=new Date();
       await tx.task.create({
@@ -560,8 +608,7 @@ export const createTaskService = ({ prisma, attachmentService, chatService = cre
       if(!team?.isActive)throw new AppError(409,'TEAM_INACTIVE','A equipe está inativa e não aceita novos encaminhamentos.');
       if(assignment&&!input.reason)throw new AppError(422,'REASSIGNMENT_REASON_REQUIRED','A reatribuição exige justificativa.');
       const user=await tx.user.findFirst({where:{id:input.userId,isActive:true,deletedAt:null},include:{role:true,memberships:{where:{teamId:task.teamId,leftAt:null}},managedTeams:{where:{teamId:task.teamId,endedAt:null}}}});
-      const selfGlobal=user?.id===request.auth.userId&&['SECRETARY','ADMIN_MASTER'].includes(user?.role.code);
-      if(!user||(!user.memberships.length&&!user.managedTeams.length&&!selfGlobal))throw new AppError(422,'ASSIGNEE_NOT_ELIGIBLE','O responsável não está ativo ou elegível para a equipe.');
+      if(!user||(!user.memberships.length&&!user.managedTeams.length))throw new AppError(422,'ASSIGNEE_NOT_ELIGIBLE','O responsável não está ativo ou elegível para a equipe.');
       const now=new Date();
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
       const calendar = cycle.deadlinePolicy === 'LEGACY_CALENDAR'

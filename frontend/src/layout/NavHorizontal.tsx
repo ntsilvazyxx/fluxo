@@ -15,7 +15,7 @@ export function NavHorizontal() {
     ...(['SECRETARY', 'MANAGER'].includes(roleCode) ? [
       { to: '/deliberacoes', label: 'Deliberações', icon: FileCheck },
     ] : []),
-    ...(['SECRETARY', 'MANAGER', 'TECHNICIAN'].includes(roleCode) ? [{ to: '/diligencias', label: 'Diligências', icon: ClipboardList }] : []),
+    ...(['ADMIN_MASTER', 'SECRETARY', 'MANAGER', 'TECHNICIAN'].includes(roleCode) ? [{ to: '/diligencias', label: 'Diligências', icon: ClipboardList }] : []),
     ...(['SECRETARY', 'MANAGER', 'ADMIN_MASTER'].includes(roleCode) ? [{ to: '/processos-e-prazos', label: 'Processos e Prazos', icon: ClipboardList }] : []),
     { to: '/equipes', label: 'Equipes', icon: UsersRound },
   ];

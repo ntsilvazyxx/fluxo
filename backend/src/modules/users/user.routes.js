@@ -6,7 +6,16 @@ import { asyncHandler } from '../../shared/http/async-handler.js';
 import { clearRefreshCookieOptions, refreshCookieName } from '../../shared/security/cookies.js';
 import { createAuthService } from '../auth/auth.service.js';
 import { createUserService } from './user.service.js';
-import { adminRecoverySchema, createUserSchema, listUsersSchema, updateUserSchema, userIdSchema } from './user.schemas.js';
+import {
+  addUserTeamLinkSchema,
+  adminRecoverySchema,
+  createUserSchema,
+  listUsersSchema,
+  teamImpactSchema,
+  transferUserTeamSchema,
+  updateUserSchema,
+  userIdSchema,
+} from './user.schemas.js';
 
 export const createUserRouter = ({ prisma, config }) => {
   const router = Router(); const service = createUserService({ prisma });
@@ -33,6 +42,26 @@ export const createUserRouter = ({ prisma, config }) => {
       res.clearCookie(refreshCookieName(config), clearRefreshCookieOptions(config));
     }
     res.set('Cache-Control', 'no-store').status(202).json({ data: { status: 'QUEUED' } });
+  }));
+  router.get('/:id/team-impact', requireRoles('ADMIN_MASTER', 'SECRETARY'), validate(teamImpactSchema), asyncHandler(async (req, res) => {
+    const impact = await service.getTeamTransferImpact(req.auth, req.validated.params.id, req.validated.query);
+    res.json({ data: impact });
+  }));
+  router.post('/:id/team-links', requireRoles('ADMIN_MASTER', 'SECRETARY'), validate(addUserTeamLinkSchema), asyncHandler(async (req, res) => {
+    const { id } = req.validated.params;
+    const result = await service.addTeamLink(req, id, req.validated.body);
+    if (id === req.auth.userId) {
+      res.clearCookie(refreshCookieName(config), clearRefreshCookieOptions(config));
+    }
+    res.status(201).json({ data: result });
+  }));
+  router.post('/:id/team-transfer', requireRoles('ADMIN_MASTER', 'SECRETARY'), validate(transferUserTeamSchema), asyncHandler(async (req, res) => {
+    const { id } = req.validated.params;
+    const result = await service.transferTeam(req, id, req.validated.body);
+    if (id === req.auth.userId) {
+      res.clearCookie(refreshCookieName(config), clearRefreshCookieOptions(config));
+    }
+    res.json({ data: result });
   }));
   return router;
 };

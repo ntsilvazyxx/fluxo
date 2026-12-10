@@ -1,7 +1,9 @@
+import { pipeline } from 'node:stream/promises';
+import { inspectAttachment } from '../attachments/attachment.validation.js';
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { hasHmlTaskOperatorException } from '../../config/features.js';
+import { canAdminOpenDiligence } from '../../config/features.js';
 import { authenticate } from '../../middlewares/authenticate.js';
 import { validate } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../shared/http/async-handler.js';
@@ -30,6 +32,7 @@ const draft = z.object({
     recipientId: uuid.optional(),
     recipientName: z.string().trim().min(3).max(160),
     recipientEmail: z.email().max(254).optional(),
+    sendImmediately: z.boolean().optional(),
   }).refine(({ recipientType, recipientId }) => (recipientType === 'INTERNAL') === Boolean(recipientId)),
 });
 const event = z.object({
@@ -143,7 +146,46 @@ function suspension(item, rule) {
   return [{ startAt: item.suspendFrom, endAt }];
 }
 
-export function createDiligenceRouter({ prisma, config, taskFiles }) {
+const recipientScope = (userId) => ({
+  recipientId: userId, recipientType: 'INTERNAL',
+  recipient: { isActive: true, deletedAt: null },
+  sentAt: { not: null },
+  status: { in: ['SENT', 'WAITING_RESPONSE', 'RESPONSE_RECORDED', 'CLOSED_MET', 'CLOSED_UNMET'] },
+  task: { deletedAt: null },
+});
+const actionableRecipient = (userId) => ({
+  ...recipientScope(userId),
+  status: { in: ['SENT', 'WAITING_RESPONSE'] },
+  cycle: { closedAt: null, status: 'IN_PROGRESS', currentForTask: { is: { deletedAt: null } } },
+});
+const sharedEvents = ['DRAFTED', 'SEND', 'RESPOND'];
+const inboxSelect = {
+  id: true, taskId: true, ordinal: true, status: true, sentAt: true, days: true, unit: true, dueAt: true,
+  task: { select: { team: { select: { name: true } } } },
+  cycle: { select: { version: true, status: true, closedAt: true, currentForTask: { select: { id: true } } } },
+  events: { where: { kind: { in: sharedEvents } }, orderBy: { createdAt: 'asc' }, select: {
+    kind: true, details: true, officialReference: true, actor: person,
+    attachments: { where: { attachment: { deletedAt: null } }, select: {
+      attachment: { select: { id: true, originalName: true, mimeType: true } },
+    } },
+  } },
+};
+
+function presentReceived({ task, cycle, events, ...record }) {
+  const sent = events.find(({ kind }) => kind === 'SEND');
+  const draft = events.find(({ kind }) => kind === 'DRAFTED');
+  const open = cycle.currentForTask && !cycle.closedAt && cycle.status === 'IN_PROGRESS';
+  return {
+    ...record, version: cycle.version, team: task.team.name, sender: sent?.actor?.name ?? null,
+    description: sent?.details ?? null, draftDescription: draft?.details ?? null,
+    officialReference: sent?.officialReference ?? null,
+    attachments: events.flatMap((entry) => entry.attachments.map(({ attachment }) => attachment)),
+    canReceive: Boolean(open && record.status === 'SENT'),
+    canRespond: Boolean(open && ['SENT','WAITING_RESPONSE'].includes(record.status)),
+  };
+}
+
+export function createDiligenceRouter({ prisma, config, taskFiles, receiveTaskFile }) {
   const router = Router();
   const auth = authenticate({ prisma, config });
   const attachments = createAttachmentService({ prisma, taskFiles });
@@ -151,22 +193,50 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
   router.get('/diligences/inbox', auth, asyncHandler(async (req, res) => {
     const actor = req.auth;
     const items = await available(prisma) ? await prisma.taskDiligence.findMany({
-      where: {
-        recipientId: actor.userId, recipientType: 'INTERNAL', status: { in: ['SENT', 'WAITING_RESPONSE'] },
-        task: { deletedAt: null, team: { OR: [
-          { memberships: { some: { userId: actor.userId, leftAt: null } } },
-          { managers: { some: { userId: actor.userId, endedAt: null } } },
-        ] } },
-        cycle: { closedAt: null, currentForTask: { is: { deletedAt: null } } },
-      },
-      orderBy: { dueAt: 'asc' }, take: 50,
-      select: { id: true, taskId: true, ordinal: true, status: true, dueAt: true,
-        cycle: { select: { version: true } }, events: {
-          where: { kind: 'SEND' }, take: 1, select: { details: true, officialReference: true },
-        } },
+      where: actionableRecipient(actor.userId),
+      orderBy: [{ dueAt: 'asc' }, { id: 'asc' }], take: 50, select: inboxSelect,
     }) : [];
-    res.json({ data: { items } });
+    res.set('Cache-Control', 'private, no-store').json({ data: { items: items.map(presentReceived) } });
   }));
+
+  const receivedParams = z.object({ id: uuid });
+  router.get('/diligences/inbox/:id', auth, validate(z.object({ params: receivedParams })), asyncHandler(async (req, res) => {
+    const item = await available(prisma) && await prisma.taskDiligence.findFirst({
+      where: { id: req.validated.params.id, ...recipientScope(req.auth.userId) }, select: inboxSelect,
+    });
+    if (!item) throw missing();
+    res.set('Cache-Control', 'private, no-store').json({ data: presentReceived(item) });
+  }));
+  router.get('/diligences/inbox/:id/attachments/:attachmentId', auth, validate(z.object({
+    params: receivedParams.extend({ attachmentId: uuid }),
+  })), asyncHandler(async (req, res) => {
+    const { id, attachmentId } = req.validated.params;
+    const link = await available(prisma) && await prisma.taskDiligenceAttachment.findFirst({
+      where: { attachmentId, attachment: { deletedAt: null },
+        event: { kind: { in: sharedEvents }, diligence: { id, ...recipientScope(req.auth.userId) } } },
+      include: { attachment: true },
+    });
+    if (!link) throw missing();
+    const { attachment } = link;
+    const file = await taskFiles.openPublished(attachment);
+    res.type(attachment.mimeType).set({
+      'Content-Disposition': 'attachment; filename="' + encodeURIComponent(attachment.originalName) + '"',
+      'Content-Length': String(attachment.sizeBytes), 'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store',
+    });
+    await pipeline(file.createReadStream({ start: 0 }), res);
+  }));
+
+  if (receiveTaskFile) router.post('/diligences/inbox/:id/staged', auth, validate(z.object({ params: receivedParams })),
+    asyncHandler(async (req, _res, next) => {
+      const item = await available(prisma) && await prisma.taskDiligence.findFirst({
+        where: { id: req.validated.params.id, ...actionableRecipient(req.auth.userId) }, select: { id: true },
+      });
+      if (!item) throw missing();
+      next();
+    }), receiveTaskFile({ field: 'attachment', maxBytes: config.attachmentTechnicalMaxBytes, fields: 0,
+      inspector: inspectAttachment, stageAttachment: true,
+    }, (_req, res, upload) => res.status(201).json({ data: { id: upload.id } })));
 
   router.get('/diligences/overview', auth, validate(z.object({
     query: z.object({
@@ -229,7 +299,7 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
     const inProgress = Boolean(cycle && !cycle.closedAt && cycle.status === 'IN_PROGRESS');
     const isAssigned = Boolean(cycle?.assignments.some(({ userId }) => userId === actor.userId));
     const canOpenAsAdmin = inProgress && actor.roleCode === 'ADMIN_MASTER' &&
-      hasHmlTaskOperatorException(config, actor.userId);
+      canAdminOpenDiligence(config, actor.userId);
     const canWork = inProgress && actor.roleCode !== 'ADMIN_MASTER' && (managerial(actor) || isAssigned);
 
     const all = await prisma.taskDiligence.findMany({
@@ -239,11 +309,8 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
       } } },
     });
 
-    const recipients = canWork ? await prisma.user.findMany({
-      where: { isActive: true, deletedAt: null, OR: [
-        { memberships: { some: { teamId: task.teamId, leftAt: null } } },
-        { managedTeams: { some: { teamId: task.teamId, endedAt: null } } },
-      ] },
+    const recipients = (canWork || canOpenAsAdmin) ? await prisma.user.findMany({
+      where: { isActive: true, deletedAt: null },
       ...person, orderBy: { name: 'asc' },
     }) : [];
 
@@ -320,6 +387,7 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
       balance,
       items: all.map(({ recipientEmail: _email, ...item }) => ({ ...item,
         overdue: ['SENT', 'WAITING_RESPONSE'].includes(item.status) && item.dueAt < now,
+        canRecordReceipt: item.recipientType === 'EXTERNAL' ? canWork : item.recipientId === actor.userId,
         current: item.cycleId === cycle?.id,
       })),
     } });
@@ -338,17 +406,11 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
           const visible = await tx.task.findFirst({
             where: { id: params.taskId, deletedAt: null, ...scopeWhere(actor) }, select: { id: true },
           });
-          const receiving = !creating && body.kind === 'RECEIVE' && !body.stagedIds.length &&
-            !body.occurredAt && await available(tx) && await tx.taskDiligence.findFirst({
-              where: {
-                id: params.id, taskId: params.taskId, recipientId: actor.userId, recipientType: 'INTERNAL',
-                task: { deletedAt: null, team: { OR: [
-                  { memberships: { some: { userId: actor.userId, leftAt: null } } },
-                  { managers: { some: { userId: actor.userId, endedAt: null } } },
-                ] } },
-              }, select: { id: true, cycleId: true },
-            });
-          if (!visible && !receiving) throw missing();
+          const recipientEvent = !creating && ['RECEIVE', 'RESPOND'].includes(body.kind) &&
+            !body.occurredAt && !(body.kind === 'RECEIVE' && body.stagedIds.length);
+          if (!visible && (!recipientEvent || !await available(tx) || !await tx.taskDiligence.findFirst({
+            where: { id: params.id, taskId: params.taskId, ...actionableRecipient(actor.userId) }, select: { id: true },
+          }))) throw missing();
           const { task, parentCycle } = await lockTaskPointer(tx, params.taskId);
           const cycle = await tx.taskCycle.findUniqueOrThrow({
             where: { id: task.currentCycleId },
@@ -362,14 +424,18 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
           const binding = await initialRecord(tx, task.id);
           if (binding && !binding.analysisStartAt) throw accessConflict('A tarefa ainda não tem prazo administrativo iniciado.');
 
-          const kind = creating ? 'DRAFTED' : body.kind;
+          const kind = creating ? (body.sendImmediately ? 'SEND' : 'DRAFTED') : body.kind;
           const admin = actor.roleCode === 'ADMIN_MASTER';
-          const adminOpening = admin && hasHmlTaskOperatorException(config, actor.userId) &&
+          const adminOpening = admin && canAdminOpenDiligence(config, actor.userId) &&
             (creating || kind === 'SEND');
-          if (admin && !adminOpening) throw denied();
-          if (!adminOpening && !managerial(actor) && receiving?.cycleId !== cycle.id &&
-            !cycle.assignments.some(({ userId }) => userId === actor.userId)) throw denied();
-          if (['SEND', 'CANCEL', 'CLOSE_MET', 'CLOSE_UNMET'].includes(kind) && !adminOpening && !managerial(actor)) throw denied();
+          const actingAsRecipient = recipientEvent && await tx.taskDiligence.findFirst({
+            where: { id: params.id, taskId: task.id, cycleId: cycle.id, ...recipientScope(actor.userId) },
+            select: { id: true },
+          });
+          const taskManager = visible && managerial(actor);
+          const taskAssignee = visible && !admin && cycle.assignments.some(({ userId }) => userId === actor.userId);
+          if (!adminOpening && !taskManager && !taskAssignee && !actingAsRecipient) throw visible ? denied() : missing();
+          if (['SEND', 'CANCEL', 'CLOSE_MET', 'CLOSE_UNMET'].includes(kind) && !adminOpening && !taskManager) throw denied();
 
           const when = body.occurredAt ? new Date(body.occurredAt) : now;
           const lowerBound = binding?.analysisStartAt ?? cycle.openedAt;
@@ -388,10 +454,7 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
             const step = nextDiligenceStep(resolvedRule.steps, consumed, existing.some((item) => openStatuses.includes(item.status)));
             if (body.recipientId) {
               const recipient = await tx.user.findFirst({ where: {
-                id: body.recipientId, isActive: true, deletedAt: null, OR: [
-                  { memberships: { some: { teamId: task.teamId, leftAt: null } } },
-                  { managedTeams: { some: { teamId: task.teamId, endedAt: null } } },
-                ],
+                id: body.recipientId, isActive: true, deletedAt: null,
               } });
               if (!recipient) throw denied();
             }
@@ -400,6 +463,17 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
                 where: { id: cycle.id },
                 data: { diligenceRuleSetId: resolvedRule.ruleSet.id },
               });
+            }
+            let dispatchFields = { status: 'DRAFT' };
+            if (body.sendImmediately) {
+              const calVersion = binding?.calendarVersion ?? await resolveTeamCalendar(tx, task.teamId);
+              dispatchFields = {
+                status: 'SENT',
+                sentAt: when,
+                dueAt: addAdministrativeDays({ start: when, days: step.days, version: calVersion, unit: step.unit }),
+                ordinal: step.position,
+                suspendFrom: resolvedRule.suspendOnDispatch ? when : null,
+              };
             }
             record = await tx.taskDiligence.create({ data: {
               id: randomUUID(),
@@ -412,20 +486,25 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
               recipientId: body.recipientId,
               recipientName: body.recipientName,
               recipientEmail: body.recipientEmail,
-              status: 'DRAFT',
+              ...dispatchFields,
               days: step.days,
               unit: step.unit,
             } });
           } else {
             const current = existing.find((item) => item.id === params.id && item.cycleId === cycle.id);
             if (!current) throw missing();
+            if (['RECEIVE', 'RESPOND'].includes(kind) && current.recipientType === 'INTERNAL' &&
+              !actingAsRecipient) throw denied();
             if ((current.sentAt && when < current.sentAt) ||
               (current.receivedAt && when < current.receivedAt) ||
               (current.responseAt && when < current.responseAt)) throw accessConflict('A data conflita com eventos anteriores.');
             const status = nextDiligenceState(current.status, kind, { dueAt: current.dueAt, now: when });
-            if (['SEND', 'RESPOND'].includes(kind) && !body.officialReference) throw accessConflict('Informe a referência oficial.');
+            if (kind === 'RESPOND' && !body.officialReference) throw accessConflict('Informe a referência oficial.');
             const change = { status };
             if (kind === 'SEND') {
+              if (current.recipientType === 'INTERNAL' && !await tx.user.findFirst({
+                where: { id: current.recipientId, isActive: true, deletedAt: null }, select: { id: true },
+              })) throw denied();
               const step = nextDiligenceStep(resolvedRule.steps, consumed, existing.some((item) =>
                 item.id !== current.id && openStatuses.includes(item.status)));
               const calVersion = binding?.calendarVersion ?? await resolveTeamCalendar(tx, task.teamId);
@@ -497,6 +576,11 @@ export function createDiligenceRouter({ prisma, config, taskFiles }) {
           } });
           if (kind !== 'DRAFTED') await tx.outboxEvent.create({ data: {
             id: randomUUID(), eventType: 'DILIGENCE_' + kind, dedupeKey: 'diligence:' + eventId,
+            payloadJson: { taskId: task.id, diligenceId: record.id, cycleId: cycle.id,
+              ...(kind === 'SEND' && record.recipientType === 'INTERNAL' && { recipientInbox: true }) },
+          } });
+          if (kind === 'SEND' && record.recipientType === 'INTERNAL') await tx.outboxEvent.create({ data: {
+            id: randomUUID(), eventType: 'DILIGENCE_INBOX_SENT', dedupeKey: 'diligence:recipient:' + eventId,
             payloadJson: { taskId: task.id, diligenceId: record.id, cycleId: cycle.id },
           } });
           return { id: record.id, status: record.status, eventId };

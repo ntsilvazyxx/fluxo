@@ -22,7 +22,7 @@ describe('preferências individuais de cor de cartão (UserTaskPreference)', () 
             if (where.id?.in && !where.id.in.includes(t.id)) return false;
             // Filtro de autorização por ator
             if (where.AND) {
-              for (const condition of where.AND) {
+              const matchesCondition = (condition) => {
                 if (condition.team?.managers?.some) {
                   const managerCondition = condition.team.managers.some;
                   if (managerCondition.userId === 'manager-alpha' && t.teamId !== 'team-alpha') return false;
@@ -31,6 +31,14 @@ describe('preferências individuais de cor de cartão (UserTaskPreference)', () 
                   const assignCondition = condition.currentCycle.assignments.some;
                   const hasUser = t.currentCycle.assignments.some((a) => a.userId === assignCondition.userId);
                   if (!hasUser) return false;
+                }
+                return true;
+              };
+              for (const condition of where.AND) {
+                if (condition.OR) {
+                  if (!condition.OR.some(matchesCondition)) return false;
+                } else if (!matchesCondition(condition)) {
+                  return false;
                 }
               }
             }

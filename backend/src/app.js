@@ -18,7 +18,7 @@ import { createTaskFileService } from './modules/attachments/task-file.service.j
 import { createTaskFileUpload } from './modules/attachments/task-file-upload.js';
 
 // Match before CORS, body parsing and the router so denials also carry the policy.
-const privateMediaPath = /^\/api\/v1\/(?:images|task-uploads|tasks\/[^/]+\/(?:images|chat\/(?:messages|attachments)))(?:\/|$)/i;
+const privateMediaPath = /^\/api\/v1\/(?:images|task-uploads|tasks\/diligences\/inbox|tasks\/[^/]+\/(?:images|chat\/(?:messages|attachments)))(?:\/|$)/i;
 
 export const createApp = ({
   prisma = createPrismaClient(),

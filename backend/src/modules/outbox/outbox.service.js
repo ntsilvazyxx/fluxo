@@ -21,7 +21,8 @@ const DILIGENCE_EVENTS = {
   DILIGENCE_INTERMEDIATE_OVERDUE: 'Diligência intermediária vencida',
   DILIGENCE_LAST_OVERDUE: 'Última diligência vencida',
 };
-const INTERNAL_EVENTS = { ...DELIBERATION_EVENTS, ...DILIGENCE_EVENTS };
+const recipientDiligenceEvent = 'DILIGENCE_INBOX_SENT';
+const INTERNAL_EVENTS = { ...DELIBERATION_EVENTS, ...DILIGENCE_EVENTS, [recipientDiligenceEvent]: 'Diligência recebida na sua caixa' };
 
 const NOTIFICATION_EVENTS = new Set([
   ...Object.keys(INTERNAL_EVENTS),
@@ -73,10 +74,23 @@ export const createOutboxService = ({ emailSender, config = env }) => {
       }, select: { id: true } });
       return recipient ? [recipient.id] : [];
     }
+    if (eventType === recipientDiligenceEvent) {
+      const row = await tx.taskDiligence.findFirst({
+        where: {
+          id: payload.diligenceId, taskId: payload.taskId, cycleId: payload.cycleId,
+          recipientType: 'INTERNAL', sentAt: { not: null },
+          status: { in: ['SENT', 'WAITING_RESPONSE'] },
+          recipient: { isActive: true, deletedAt: null }, task: { deletedAt: null },
+          cycle: { closedAt: null, status: 'IN_PROGRESS', currentForTask: { is: { deletedAt: null } } },
+        },
+        select: { recipientId: true },
+      });
+      return row?.recipientId ? [row.recipientId] : [];
+    }
     if (Object.hasOwn(DILIGENCE_EVENTS, eventType)) {
       const diligence = await tx.taskDiligence.findUnique({
         where: { id: payload.diligenceId },
-        select: { taskId: true, cycleId: true, status: true, dueAt: true, task: { select: {
+        select: { taskId: true, cycleId: true, recipientId: true, status: true, dueAt: true, task: { select: {
           deletedAt: true, currentCycleId: true, teamId: true,
           currentCycle: { select: { assignments: { where: { endedAt: null }, select: { userId: true } } } },
         } } },
@@ -93,7 +107,8 @@ export const createOutboxService = ({ emailSender, config = env }) => {
       });
       const current = diligence.cycleId === diligence.task.currentCycleId
         ? diligence.task.currentCycle?.assignments ?? [] : [];
-      return [...new Set([...managers, ...current].map(({ userId }) => userId))];
+      const target = eventType === 'DILIGENCE_SEND' && payload.recipientInbox ? diligence.recipientId : null;
+      return [...new Set([...managers, ...current].map(({ userId }) => userId).filter((userId) => userId !== target))];
     }
     const recipients = new Set();
 
@@ -300,7 +315,7 @@ export const createOutboxService = ({ emailSender, config = env }) => {
     const recipients = await recipientsForEvent(tx, eventType, payload);
     const title = INTERNAL_EVENTS[eventType] ?? titleForEvent(eventType, payload);
     const body = Object.hasOwn(INTERNAL_EVENTS, eventType)
-      ? title + '. Consulte o histórico da tarefa.' : bodyForEvent(eventType, payload, appBaseUrl);
+      ? title + (eventType === recipientDiligenceEvent ? '. Consulte a sua caixa de diligências.' : '. Consulte o histórico da tarefa.') : bodyForEvent(eventType, payload, appBaseUrl);
 
     for (const userId of recipients) {
       const preference = await tx.notificationPreference.findUnique({
@@ -319,8 +334,8 @@ export const createOutboxService = ({ emailSender, config = env }) => {
             type: eventType,
             title,
             body,
-            entityType: 'Task',
-            entityId: payload.taskId,
+            entityType: eventType === recipientDiligenceEvent ? 'TaskDiligence' : 'Task',
+            entityId: eventType === recipientDiligenceEvent ? payload.diligenceId : payload.taskId,
           },
         });
       }

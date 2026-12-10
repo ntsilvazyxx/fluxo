@@ -5,6 +5,9 @@ const isNonProduction = (config) => (config?.nodeEnv ?? 'production') !== 'produ
 export const hasHmlTaskOperatorException = (config, userId) =>
   config?.hml === true && isNonProduction(config) && Boolean(userId) && config.hmlTaskOperatorId === userId;
 
+export const canAdminOpenDiligence = (config, userId) =>
+  hasHmlTaskOperatorException(config, userId);
+
 export const canAdminCreateTask = (config, userId) => isNonProduction(config) &&
   (config?.adminTaskCreationEnabled === true || hasHmlTaskOperatorException(config, userId));
 

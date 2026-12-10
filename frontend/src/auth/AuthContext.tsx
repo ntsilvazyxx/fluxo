@@ -35,7 +35,7 @@ function endReason(body: unknown): EndReason | null {
 }
 const stoppedRequest = () => Response.json({ error: { code: 'SESSION_ENDED', message: 'Entre para continuar.' } }, { status: 401 });
 const stoppedUpload = () => ({ ok: false, status: 401, json: async () => ({ error: { code: 'SESSION_ENDED' } }) });
-const privateMediaPath = /^\/(?:images|task-uploads|tasks\/[^/]+\/(?:images|chat\/(?:messages|attachments)))(?:\/|\?|$)/i;
+const privateMediaPath = /^\/(?:images|task-uploads|tasks\/diligences\/inbox|tasks\/[^/]+\/(?:images|chat\/(?:messages|attachments)))(?:\/|\?|$)/i;
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session>(empty);

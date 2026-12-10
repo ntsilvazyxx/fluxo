@@ -84,6 +84,7 @@ describe('detalhe e histórico com políticas de tempo distintas, sem banco', ()
   it('preserva o filtro de autorização por equipe no detalhe do Gestor', async () => {
     const prisma = database(task());
     await createTaskService({ prisma }).detail({ userId: 'manager', roleCode: 'MANAGER' }, id);
-    assert.equal(prisma.query.where.team.managers.some.userId, 'manager');
+    const mgrBranch = prisma.query.where.OR?.find((c) => c.team?.managers) ?? prisma.query.where;
+    assert.equal(mgrBranch.team.managers.some.userId, 'manager');
   });
 });

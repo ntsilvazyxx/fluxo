@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import { Readable } from 'node:stream';
 import request from 'supertest';
 import { netSuspensionMilliseconds } from '../../src/modules/diligences/diligence.policy.js';
 import { createTaskSchema } from '../../src/modules/tasks/task.schemas.js';
+import { createOutboxService } from '../../src/modules/outbox/outbox.service.js';
 import { createDiligenceRouter } from '../../src/modules/diligences/diligence.routes.js';
 import { errorHandler } from '../../src/middlewares/error-handler.js';
 import { signAccessToken } from '../../src/shared/security/tokens.js';
@@ -60,7 +62,7 @@ test('createTaskSchema creates generic tasks without process modality fields', (
   assert.equal('process' in parsed.body, false);
 });
 
-function buildDiligenceMockApp({ roleCode = 'SECRETARY', userId = 'user-1', existingDiligences = [], lockedRuleSetId = null } = {}) {
+function buildDiligenceMockApp({ roleCode = 'SECRETARY', userId = 'user-1', existingDiligences = [], lockedRuleSetId = null, inbox = {} } = {}) {
   const defaultRuleSet = {
     id: '00000000-0000-4000-8000-000000000101',
     code: 'OPERATIONAL_DEFAULT',
@@ -118,9 +120,11 @@ function buildDiligenceMockApp({ roleCode = 'SECRETARY', userId = 'user-1', exis
       findFirst: async () => ({ id: 'task-1', teamId: 'team-1', currentCycle: cycle }),
     },
     taskDiligence: {
-      findMany: async () => existingDiligences,
+      findFirst: inbox.findFirst,
+      findMany: inbox.findMany ?? (async () => existingDiligences),
       count: async () => 1,
     },
+    taskDiligenceAttachment: { findFirst: inbox.findAttachment },
     taskProcessBinding: {
       findUnique: async () => null, // Sem vínculo com processo administrativo nem SIGADOC
     },
@@ -138,7 +142,9 @@ function buildDiligenceMockApp({ roleCode = 'SECRETARY', userId = 'user-1', exis
 
   const app = express();
   app.use(express.json());
-  app.use('/api/v1/tasks', createDiligenceRouter({ prisma, config, taskFiles: {} }));
+  app.use('/api/v1/tasks', createDiligenceRouter({ prisma, config, taskFiles: {
+    openPublished: async () => ({ createReadStream: () => Readable.from('arquivo') }),
+  } }));
   app.use(errorHandler);
   return app;
 }
@@ -184,4 +190,95 @@ test('GET /tasks/:taskId/diligences blocks 4th diligence in same cycle after 3 u
   assert.equal(res.body.data.used, 3);
   assert.equal(res.body.data.max, 3);
   assert.equal(res.body.data.canDraft, false);
+});
+
+test('caixa e anexos usam a identidade do destinatário nos quatro perfis, sem consultar a equipe do usuário', async (t) => {
+  const id = 'a1000000-0000-4000-8000-000000000001';
+  const attachmentId = 'a1000000-0000-4000-8000-000000000002';
+  const path = '/api/v1/tasks/diligences/inbox';
+  const userId = 'destinatario';
+  const attachment = { id: attachmentId, originalName: 'pedido.txt', mimeType: 'text/plain', sizeBytes: 7 };
+  const item = {
+    id, taskId: 'tarefa-origem', ordinal: 1, status: 'SENT', sentAt: new Date(),
+    dueAt: new Date(), days: 7, unit: 'BUSINESS_DAYS',
+    task: { team: { name: 'Equipe de origem' } },
+    cycle: { version: 1, closedAt: null, status: 'IN_PROGRESS', currentForTask: { id: 'tarefa-origem' } },
+    events: [{ kind: 'SEND', details: 'Pedido de informações', actor: { name: 'Remetente' }, attachments: [{ attachment }] }],
+  };
+  function permitted(where) {
+    assert.deepEqual(where.recipient, { isActive: true, deletedAt: null });
+    assert.equal(where.recipientType, 'INTERNAL');
+    assert.deepEqual(where.task, { deletedAt: null });
+    assert.deepEqual(where.sentAt, { not: null });
+    return where.recipientId === userId && (!where.id || where.id === id);
+  }
+  for (const roleCode of ['ADMIN_MASTER', 'SECRETARY', 'MANAGER', 'TECHNICIAN']) {
+    await t.test(roleCode, async () => {
+      const inbox = {
+        findFirst: async ({ where, select }) => {
+          assert.ok(!select.task.select.currentCycle && !select.task.select.comment);
+          return permitted(where) ? item : null;
+        },
+        findMany: async ({ where }) => {
+          assert.deepEqual(where.status.in, ['SENT', 'WAITING_RESPONSE']);
+          return permitted(where) ? [item] : [];
+        },
+        findAttachment: async ({ where }) => {
+          assert.deepEqual(where.attachment, { deletedAt: null });
+          return permitted(where.event.diligence) && where.attachmentId === attachmentId ? { attachment } : null;
+        },
+      };
+      const own = request(buildDiligenceMockApp({ roleCode, userId, inbox }));
+      const header = await makeAuthHeader(roleCode, userId);
+      const list = await own.get(path).set('Authorization', header);
+      assert.equal(list.status, 200);
+      assert.equal(list.body.data.items.length, 1);
+      const detail = await own.get(path + '/' + id).set('Authorization', header);
+      assert.equal(detail.status, 200);
+      assert.deepEqual([detail.body.data.team, detail.body.data.sender], ['Equipe de origem', 'Remetente']);
+      assert.equal(detail.body.data.task, undefined);
+      assert.equal(detail.body.data.events, undefined);
+      assert.equal(detail.body.data.canReceive, true);
+      const content = await own.get(path + '/' + id + '/attachments/' + attachmentId).set('Authorization', header);
+      assert.equal(content.status, 200);
+      assert.equal(content.text, 'arquivo');
+      const otherAttachment = 'a1000000-0000-4000-8000-000000000003';
+      assert.equal((await own.get(path + '/' + id + '/attachments/' + otherAttachment).set('Authorization', header)).status, 404);
+      assert.equal((await own.get(path + '/' + otherAttachment).set('Authorization', header)).status, 404);
+      const outsider = request(buildDiligenceMockApp({ roleCode, userId: 'terceiro', inbox }));
+      const otherHeader = await makeAuthHeader(roleCode, 'terceiro');
+      assert.equal((await outsider.get(path + '/' + id).set('Authorization', otherHeader)).status, 404);
+      assert.equal((await outsider.get(path + '/' + id + '/attachments/' + attachmentId).set('Authorization', otherHeader)).status, 404);
+    });
+  }
+});
+
+test('avisa o destinatário uma vez e mantém o link da tarefa restrito à equipe', async () => {
+  const notifications = new Map();
+  const task = { currentCycleId: 'cycle', teamId: 'team', currentCycle: { assignments: [{ userId: 'recipient' }] } };
+  const tx = {
+    taskDiligence: {
+      findFirst: async ({ where }) => {
+        assert.equal(where.recipientType, 'INTERNAL');
+        assert.deepEqual(where.recipient, { isActive: true, deletedAt: null });
+        return { recipientId: 'recipient' };
+      },
+      findUnique: async () => ({ recipientId: 'recipient', taskId: 'task', cycleId: 'cycle', task }),
+    },
+    teamManager: { findMany: async () => [{ userId: 'manager' }] },
+    notificationPreference: { findUnique: async () => null },
+    notification: { upsert: async ({ where, create }) => notifications.set(where.id, create) },
+  };
+  const service = createOutboxService({
+    config: { appBaseUrl: 'http://localhost:5173' },
+    emailSender: { send: async () => assert.fail('Diligências não devem enviar e-mail') },
+  });
+  const payload = { taskId: 'task', cycleId: 'cycle', diligenceId: 'diligence' };
+  const general = { id: 'send', eventType: 'DILIGENCE_SEND', payloadJson: { ...payload, recipientInbox: true } };
+  const direct = { id: 'inbox', eventType: 'DILIGENCE_INBOX_SENT', payloadJson: payload };
+  for (const event of [general, direct, general, direct]) await service.processEvent(tx, event);
+  assert.deepEqual(Array.from(notifications.values(), ({ userId, entityType, entityId }) => ({ userId, entityType, entityId })), [
+    { userId: 'manager', entityType: 'Task', entityId: 'task' },
+    { userId: 'recipient', entityType: 'TaskDiligence', entityId: 'diligence' },
+  ]);
 });

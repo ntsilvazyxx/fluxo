@@ -152,6 +152,77 @@ describe('Bloco 02 — SDDs 04 a 10 no MariaDB real com M22', { skip: process.en
     assert.equal((await call('manager', 'post', events, { ...event, kind: 'CLOSE_MET' })).status, 200);
   });
 
+  it('isola a diligência entre equipes mesmo após mudança de vínculo do destinatário', async () => {
+    const taskId = await createAcceptedTask();
+    const path = `/tasks/${taskId}/diligences`;
+    const cycle = (await call('manager', 'get', `/tasks/${taskId}`)).body.data.task.cycle;
+    const body = { expectedVersion: cycle.version, details: 'Solicitação de informações para integração.' };
+    const sent = await call('manager', 'post', path, {
+      ...body, recipientType: 'INTERNAL', recipientId: outsideTech.id, recipientName: outsideTech.name, sendImmediately: true,
+    });
+    assert.equal(sent.status, 201, JSON.stringify(sent.body));
+    const id = sent.body.data.id;
+    const inboxPath = `/tasks/diligences/inbox/${id}`;
+    const events = `${path}/${id}/events`;
+    const receipt = { ...body, kind: 'RECEIVE' };
+    const response = { ...body, kind: 'RESPOND', officialReference: 'IT-DIL-ENTRE-EQUIPES' };
+    const claimedTask = await prisma.task.findUniqueOrThrow({ where: { id: taskId } });
+    assert.equal((await call('outside', 'get', `/tasks/${taskId}`)).status, 404);
+    assert.equal((await call('outside', 'get', path)).status, 404);
+    assert.equal((await call('outside', 'get', `${inboxPath}/attachments/${randomUUID()}`)).status, 404);
+    assert.equal((await call('technician', 'get', inboxPath)).status, 404);
+    assert.equal((await call('outside', 'get', `/tasks/diligences/inbox/${randomUUID()}`)).status, 404);
+    assert.equal((await call('manager', 'post', events, response)).status, 403);
+    assert.equal((await call('outside', 'post', events, { ...body, kind: 'CLOSE_MET' })).status, 404);
+    assert.equal((await call('manager', 'get', path)).body.data.balance.suspended, true);
+    const inbox = await call('outside', 'get', inboxPath);
+    assert.equal(inbox.status, 200, JSON.stringify(inbox.body));
+    assert.equal(inbox.body.data.canReceive, true);
+    assert.equal(inbox.body.data.description, body.details);
+    assert.equal(inbox.body.data.task, undefined);
+    assert.equal(inbox.body.data.events, undefined);
+    const when = new Date();
+    await prisma.teamMember.updateMany({ where: { userId: outsideTech.id, leftAt: null }, data: { leftAt: when } });
+    assert.equal((await call('outside', 'get', inboxPath)).status, 200);
+    const destination = await factories(prisma).team('DestinoDiligencia');
+    await prisma.teamMember.create({ data: { id: randomUUID(), teamId: destination.id, userId: outsideTech.id, joinedAt: when } });
+    assert.equal((await call('outside', 'get', inboxPath)).status, 200);
+    const key = randomUUID();
+    const deliveries = await Promise.all([call('outside', 'post', events, receipt, key), call('outside', 'post', events, receipt, key)]);
+    assert.ok(deliveries.every(({ status }) => status === 200));
+    assert.equal(deliveries[0].body.data.eventId, deliveries[1].body.data.eventId);
+    assert.equal((await call('outside', 'post', events, response)).status, 200);
+    assert.equal((await call('manager', 'get', path)).body.data.balance.suspended, false);
+    assert.equal((await call('manager', 'post', events, { ...body, kind: 'CLOSE_MET' })).status, 200);
+    const finalTask = await prisma.task.findUniqueOrThrow({ where: { id: taskId } });
+    assert.equal(finalTask.teamId, claimedTask.teamId);
+    assert.equal(finalTask.currentCycleId, claimedTask.currentCycleId);
+    assert.equal(await prisma.taskAssignment.count({ where: { cycleId: cycle.id, endedAt: null, userId: data.users.technician.id } }), 1);
+    assert.equal(await prisma.outboxEvent.count({ where: { eventType: 'DILIGENCE_INBOX_SENT', dedupeKey: `diligence:recipient:${sent.body.data.eventId}` } }), 1);
+    const history = await prisma.taskDiligenceEvent.findMany({ where: { diligenceId: id }, select: { kind: true, actorId: true } });
+    assert.deepEqual(new Set(history.map(({ kind }) => kind)), new Set(['SEND', 'RECEIVE', 'RESPOND', 'CLOSE_MET']));
+    assert.equal(history.length, 4);
+    assert.equal(history.find(({ kind }) => kind === 'RESPOND').actorId, outsideTech.id);
+  });
+
+  it('rejeita destinatários inativos ou excluídos e permite destinatário ativo sem equipe', async () => {
+    const f = factories(prisma);
+    const noTeam = await f.user('TECHNICIAN', data.password, 'diligence-no-team');
+    const disabled = await f.user('TECHNICIAN', data.password, 'diligence-disabled');
+    const deleted = await f.user('TECHNICIAN', data.password, 'diligence-deleted');
+    await prisma.user.update({ where: { id: disabled.id }, data: { isActive: false } });
+    await prisma.user.update({ where: { id: deleted.id }, data: { deletedAt: new Date() } });
+    const taskId = await createAcceptedTask();
+    const cycle = (await call('manager', 'get', `/tasks/${taskId}`)).body.data.task.cycle;
+    const send = (user) => call('manager', 'post', `/tasks/${taskId}/diligences`, {
+      expectedVersion: cycle.version, details: 'Solicitação de informações para integração.',
+      recipientType: 'INTERNAL', recipientId: user.id, recipientName: user.name, sendImmediately: true,
+    });
+    assert.equal((await send(disabled)).status, 403);
+    assert.equal((await send(deleted)).status, 403);
+    assert.equal((await send(noTeam)).status, 201);
+  });
+
   it('SDD-HML-05: catálogo processual, versão fictícia futura, preservação de vínculo e bloqueio normativo', async () => {
     const cat = await call('secretary', 'post', '/process-catalog/categories', { name: `Cat HML02 ${data.run}` });
     assert.equal(cat.status, 201);

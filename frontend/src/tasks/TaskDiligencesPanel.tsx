@@ -3,7 +3,8 @@ import { useAuth } from '../auth/AuthContext.tsx';
 
 type Attachment = { attachment: { id: string; originalName: string; deletedAt: string | null } };
 type Diligence = {
-  id: string; ordinal: number | null; current: boolean; status: string; recipientName: string;
+  id: string; ordinal: number | null; current: boolean; status: string;
+  recipientType?: string; canRecordReceipt?: boolean; recipientName: string; recipientEmail?: string | null;
   dueAt: string | null; overdue: boolean; receivedAt: string | null; days: number; unit: string;
   events: { id: string; kind: string; details: string; officialReference: string | null; occurredAt: string;
     actor: { name: string }; attachments: Attachment[] }[];
@@ -26,11 +27,29 @@ type View = {
   availableRuleSets?: AvailableRuleSet[];
 };
 type Edit = { id?: string; kind: string };
+type PendingConfirm = {
+  recipientType: string;
+  recipientId: string;
+  recipientName: string;
+  recipientEmail: string;
+  details: string;
+  files: File[];
+  ruleSetId: string;
+};
 const date = (value: string) => new Date(value).toLocaleString('pt-BR');
+const statusStyles: Record<string, string> = {
+  DRAFT: 'bg-slate-100 text-slate-700 border-slate-200',
+  SENT: 'bg-blue-50 text-blue-800 border-blue-200',
+  WAITING_RESPONSE: 'bg-amber-50 text-amber-800 border-amber-200',
+  RESPONSE_RECORDED: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  CLOSED_MET: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+  CLOSED_UNMET: 'bg-rose-50 text-rose-800 border-rose-200',
+  CANCELLED: 'bg-slate-100 text-slate-500 border-slate-200',
+};
 const labels: Record<string, string> = {
   DRAFT: 'Rascunho', SENT: 'Enviada', WAITING_RESPONSE: 'Aguardando resposta', RESPONSE_RECORDED: 'Resposta registrada',
   CLOSED_MET: 'Encerrada com atendimento', CLOSED_UNMET: 'Encerrada sem atendimento', CANCELLED: 'Cancelada',
-  SEND: 'Registrar envio oficial', RECEIVE: 'Registrar recebimento', RESPOND: 'Registrar resposta',
+  SEND: 'Enviar diligência', RECEIVE: 'Registrar recebimento', RESPOND: 'Registrar resposta',
   CLOSE_MET: 'Encerrar com atendimento', CLOSE_UNMET: 'Encerrar sem atendimento', CANCEL: 'Cancelar diligência',
   DRAFTED: 'Rascunho criado',
 };
@@ -40,8 +59,10 @@ function actions(item: Diligence, data: View) {
   if (!data.canWork) return item.status === 'DRAFT' ? ['SEND'] : [];
   const options: string[] = [];
   if (item.status === 'DRAFT' && data.canManage) options.push('SEND');
-  if (item.status === 'SENT') options.push('RECEIVE');
-  if (['SENT','WAITING_RESPONSE'].includes(item.status)) options.push('RESPOND');
+  if (item.canRecordReceipt ?? item.recipientType !== 'INTERNAL') {
+    if (item.status === 'SENT') options.push('RECEIVE');
+    if (['SENT','WAITING_RESPONSE'].includes(item.status)) options.push('RESPOND');
+  }
   if (data.canManage && item.status === 'RESPONSE_RECORDED') options.push('CLOSE_MET');
   if (data.canManage && (item.overdue || item.status === 'RESPONSE_RECORDED')) options.push('CLOSE_UNMET');
   if (data.canManage && ['DRAFT','SENT','WAITING_RESPONSE','RESPONSE_RECORDED'].includes(item.status)) options.push('CANCEL');
@@ -54,9 +75,12 @@ export function TaskDiligencesPanel({ taskId, version }: { taskId: string; versi
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<Edit>();
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const [recipientType, setRecipientType] = useState('EXTERNAL');
   const [selectedRuleSetId, setSelectedRuleSetId] = useState('');
   const path = '/tasks/' + taskId + '/diligences';
+  const internalRecipientEvent = ['RECEIVE', 'RESPOND'].includes(edit?.kind ?? '') &&
+    data?.items.some((item) => item.id === edit?.id && item.recipientType === 'INTERNAL');
 
   const read = useCallback(async () => {
     const response = await request(path);
@@ -72,15 +96,26 @@ export function TaskDiligencesPanel({ taskId, version }: { taskId: string; versi
     return () => { active = false; };
   }, [read, version]);
 
-  async function write(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!edit || !data || busy) return;
+  async function submitEvent(payload: {
+    editId?: string;
+    editKind: string;
+    details: string;
+    files: File[];
+    officialReference?: string;
+    occurredAt?: string;
+    recipientType?: string;
+    recipientId?: string;
+    recipientName?: string;
+    recipientEmail?: string;
+    ruleSetId?: string;
+    sendImmediately?: boolean;
+  }) {
+    if (!data || busy) return;
     setBusy(true); setError('');
-    const fields = new FormData(event.currentTarget);
     const stagedIds: string[] = [];
     let saved = false;
     try {
-      for (const file of fields.getAll('files')) {
+      for (const file of payload.files) {
         if (!(file instanceof File) || !file.size) continue;
         if (stagedIds.length === 30) throw new Error('Selecione até 30 anexos.');
         const form = new FormData();
@@ -90,31 +125,63 @@ export function TaskDiligencesPanel({ taskId, version }: { taskId: string; versi
         if (!response.ok || !body.data?.id) throw new Error(body.error?.message ?? 'O anexo não pôde ser enviado.');
         stagedIds.push(body.data.id);
       }
-      const received = String(fields.get('occurredAt') ?? '');
-      const recipientId = String(fields.get('recipientId') ?? '');
-      const chosen = data.recipients?.find((entry) => entry.id === recipientId);
-      const response = await request(edit.id ? path + '/' + edit.id + '/events' : path, {
+      const response = await request(payload.editId ? path + '/' + payload.editId + '/events' : path, {
         method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() },
         body: JSON.stringify({
-          expectedVersion: data.version, details: fields.get('details'), stagedIds,
-          ...(edit.id ? { kind: edit.kind, officialReference: fields.get('officialReference') || undefined,
-            occurredAt: received ? new Date(received).toISOString() : undefined } : {
-            recipientType, ...(recipientType === 'INTERNAL' && { recipientId }),
-            recipientName: chosen?.name ?? fields.get('recipientName'),
-            recipientEmail: fields.get('recipientEmail') || undefined,
-            ...(!data.ruleSet?.lockedToCycle && selectedRuleSetId ? { diligenceRuleSetId: selectedRuleSetId } : {}),
+          expectedVersion: data.version, details: payload.details, stagedIds,
+          ...(payload.editId ? {
+            kind: payload.editKind,
+            officialReference: payload.officialReference || undefined,
+            occurredAt: payload.occurredAt ? new Date(payload.occurredAt).toISOString() : undefined,
+          } : {
+            recipientType: payload.recipientType,
+            ...(payload.recipientType === 'INTERNAL' && { recipientId: payload.recipientId }),
+            recipientName: payload.recipientName,
+            recipientEmail: payload.recipientEmail || undefined,
+            ...(payload.ruleSetId ? { diligenceRuleSetId: payload.ruleSetId } : {}),
+            ...(payload.sendImmediately ? { sendImmediately: true } : {}),
           }),
         }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error?.message ?? 'O evento não pôde ser registrado.');
       saved = true;
+      setPendingConfirm(null);
       setEdit(undefined);
       setData(await read());
     } catch (cause) {
       if (!saved) await Promise.allSettled(stagedIds.map((id) => request('/task-uploads/staged/' + id, { method: 'DELETE' })));
       setError(cause instanceof Error ? cause.message : 'O evento não pôde ser registrado.');
     } finally { setBusy(false); }
+  }
+
+  async function write(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!edit || !data || busy) return;
+    const fields = new FormData(event.currentTarget);
+    const files = fields.getAll('files').filter((f): f is File => f instanceof File && f.size > 0);
+    if (!edit.id) {
+      const recipientId = String(fields.get('recipientId') ?? '');
+      const chosen = data.recipients?.find((entry) => entry.id === recipientId);
+      setPendingConfirm({
+        recipientType,
+        recipientId,
+        recipientName: String(chosen?.name ?? fields.get('recipientName') ?? '').trim(),
+        recipientEmail: String(fields.get('recipientEmail') ?? '').trim(),
+        details: String(fields.get('details') ?? '').trim(),
+        files,
+        ruleSetId: !data.ruleSet?.lockedToCycle && selectedRuleSetId ? selectedRuleSetId : '',
+      });
+      return;
+    }
+    await submitEvent({
+      editId: edit.id,
+      editKind: edit.kind,
+      details: String(fields.get('details') ?? ''),
+      files,
+      officialReference: String(fields.get('officialReference') ?? '') || undefined,
+      occurredAt: String(fields.get('occurredAt') ?? '') || undefined,
+    });
   }
 
   async function download(file: Attachment['attachment']) {
@@ -190,19 +257,40 @@ export function TaskDiligencesPanel({ taskId, version }: { taskId: string; versi
         )}
       </div>
       {data.items.length === 0 && !edit && <p className="text-xs text-muted">Nenhuma diligência registrada.</p>}
-      {data.items.map((item) => <article key={item.id} className="space-y-2 rounded-lg border border-border p-3">
-        <p className="font-semibold">{item.ordinal ? 'Diligência ' + item.ordinal : 'Diligência'} · {labels[item.status]}</p>
-        <p>Destinatário: {item.recipientName}</p>
-        <p>Prazo concedido: {item.days} {item.unit === 'BUSINESS_DAYS' ? 'dias úteis' : 'dias corridos'}</p>
-        {item.dueAt && <p>Vencimento: {date(item.dueAt)}</p>}
-        {item.overdue && <p className="text-amber-800">Diligência vencida · Encerramento pendente</p>}
-        {item.receivedAt && <p>Recebida em {date(item.receivedAt)}</p>}
-        <ol className="space-y-2">{item.events.map((entry) => <li key={entry.id} className="border-l border-border pl-3">
-          <p>{labels[entry.kind]} · {entry.actor.name} · {date(entry.occurredAt)}</p>
-          <p className="whitespace-pre-wrap break-words">{entry.details}</p>
-          {entry.officialReference && <p className="break-words">Referência: {entry.officialReference}</p>}
+      {data.items.map((item) => <article key={item.id} className="space-y-2.5 rounded-lg border border-border bg-slate-50/40 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-bold text-slate-900">{item.ordinal ? 'Diligência ' + item.ordinal : 'Diligência'}</p>
+          <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusStyles[item.status] ?? 'bg-slate-100 text-slate-700 border-slate-200'}`}>
+            {labels[item.status] ?? item.status}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <span className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-medium text-indigo-900">
+            <span className="font-semibold text-indigo-700">Destinatário:</span> {item.recipientName}
+            {item.recipientType && <span className="ml-1 rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800">{item.recipientType === 'INTERNAL' ? 'Interno' : 'Externo'}</span>}
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1 font-medium text-sky-900">
+            <span className="font-semibold text-sky-700">Prazo concedido:</span> {item.days} {item.unit === 'BUSINESS_DAYS' ? 'dias úteis' : 'dias corridos'}
+          </span>
+          {item.dueAt && (
+            <span className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-medium ${item.overdue ? 'border-rose-200 bg-rose-50 text-rose-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+              <span className="font-semibold">Vencimento:</span> {date(item.dueAt)}
+            </span>
+          )}
+          {item.recipientEmail && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-slate-700">
+              <span className="font-semibold">E-mail:</span> {item.recipientEmail}
+            </span>
+          )}
+        </div>
+        {item.overdue && <p className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">Diligência vencida · Encerramento pendente</p>}
+        {item.receivedAt && <p className="text-xs font-medium text-emerald-800">Recebida em {date(item.receivedAt)}</p>}
+        <ol className="space-y-2 pt-1">{item.events.map((entry) => <li key={entry.id} className="border-l-2 border-brand-300 pl-3">
+          <p className="text-xs font-semibold text-slate-700">{labels[entry.kind] ?? entry.kind} · {entry.actor.name} · {date(entry.occurredAt)}</p>
+          <p className="whitespace-pre-wrap break-words text-slate-800">{entry.details}</p>
+          {entry.officialReference && <p className="break-words text-xs text-slate-600">Referência: {entry.officialReference}</p>}
           {entry.attachments.filter(({ attachment }) => !attachment.deletedAt).map(({ attachment }) =>
-            <button className="block break-all text-brand-700 underline" key={attachment.id} type="button" onClick={() => void download(attachment)}>{attachment.originalName}</button>)}
+            <button className="block break-all text-xs text-brand-700 underline" key={attachment.id} type="button" onClick={() => void download(attachment)}>{attachment.originalName}</button>)}
         </li>)}</ol>
         {!edit && <div className="flex flex-wrap gap-2">{actions(item,data).map((kind) =>
           <button key={kind} className="action-secondary" type="button" onClick={() => setEdit({ id: item.id, kind })}>{labels[kind]}</button>)}</div>}
@@ -251,16 +339,81 @@ export function TaskDiligencesPanel({ taskId, version }: { taskId: string; versi
           <label className="block text-xs font-semibold sm:col-span-2">E-mail de referência<input name="recipientEmail" className="field mt-1" type="email" /></label>
         </div>}
         {edit.id && <>
-          <label className="block">Referência oficial<input name="officialReference" className="field" required={['SEND','RESPOND'].includes(edit.kind)} maxLength={255} /></label>
-          {data.canManage && <label className="block">Data efetiva<input type="datetime-local" className="field" name="occurredAt" /></label>}
+          <label className="block">Referência oficial<input name="officialReference" className="field" required={edit.kind === 'RESPOND'} maxLength={255} /></label>
+          {data.canManage && !internalRecipientEvent && <label className="block">Data efetiva<input type="datetime-local" className="field" name="occurredAt" /></label>}
         </>}
         <label className="block">Motivo e descrição<textarea name="details" className="field" required minLength={5} maxLength={10000} /></label>
-        <label className="block">Anexos<input name="files" className="field" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx" /></label>
+        {!(internalRecipientEvent && edit.kind === 'RECEIVE') && <label className="block">Anexos<input name="files" className="field" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx" /></label>}
         <div className="flex flex-wrap gap-2">
-          <button className="action-primary" disabled={busy} type="submit">{busy ? 'Registrando…' : 'Confirmar evento'}</button>
-          <button className="action-secondary" disabled={busy} type="button" onClick={() => setEdit(undefined)}>Voltar</button>
+          <button className="action-primary" disabled={busy} type="submit">{busy ? 'Registrando…' : (edit.id ? 'Confirmar evento' : 'Enviar diligência')}</button>
+          <button className="action-secondary" disabled={busy} type="button" onClick={() => { setPendingConfirm(null); setEdit(undefined); }}>Voltar</button>
         </div>
       </form>}
+      {pendingConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true" aria-labelledby="diligence-confirm-title">
+          <div className="w-full max-w-md space-y-3 rounded-xl border border-border bg-white p-5 shadow-xl">
+            <h4 id="diligence-confirm-title" className="text-base font-bold text-slate-900">
+              Confirmar abertura e envio da diligência
+            </h4>
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-900">
+                  Destinatário: {pendingConfirm.recipientName} ({pendingConfirm.recipientType === 'INTERNAL' ? 'Interno' : 'Externo'})
+                </span>
+                {activeNextStep && (
+                  <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-semibold text-sky-900">
+                    Prazo: {activeNextStep.days} {activeNextStep.unit === 'BUSINESS_DAYS' ? 'dias úteis' : 'dias corridos'}
+                  </span>
+                )}
+              </div>
+              {pendingConfirm.recipientEmail && (
+                <p className="text-slate-700"><strong>E-mail:</strong> {pendingConfirm.recipientEmail}</p>
+              )}
+              <p className="whitespace-pre-wrap break-words text-slate-800">
+                <strong>Motivo e descrição:</strong> {pendingConfirm.details}
+              </p>
+              {pendingConfirm.files.length > 0 && (
+                <p className="text-slate-700">
+                  <strong>Anexos ({pendingConfirm.files.length}):</strong> {pendingConfirm.files.map((f) => f.name).join(', ')}
+                </p>
+              )}
+            </div>
+            {activeSuspend && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                Ao confirmar, a diligência será enviada imediatamente e o prazo principal da tarefa será suspenso automaticamente.
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                className="action-secondary"
+                disabled={busy}
+                onClick={() => setPendingConfirm(null)}
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                className="action-primary"
+                disabled={busy}
+                onClick={() => void submitEvent({
+                  editKind: 'SEND',
+                  details: pendingConfirm.details,
+                  files: pendingConfirm.files,
+                  recipientType: pendingConfirm.recipientType,
+                  recipientId: pendingConfirm.recipientId,
+                  recipientName: pendingConfirm.recipientName,
+                  recipientEmail: pendingConfirm.recipientEmail,
+                  ruleSetId: pendingConfirm.ruleSetId,
+                  sendImmediately: true,
+                })}
+              >
+                {busy ? 'Enviando…' : 'Confirmar e enviar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>}
   </section>;
 }

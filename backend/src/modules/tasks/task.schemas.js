@@ -55,6 +55,7 @@ export const listTasksSchema = z.object({
     responsibleId: uuid.optional(),
     priority: priorities.optional(),
     status: statuses.optional(),
+    participation: z.enum(['current', 'historical', 'all']).optional(),
     overdue: z.enum(['true', 'false']).optional(),
     deadlineFrom: z.coerce.date().optional(),
     deadlineTo: z.coerce.date().optional(),

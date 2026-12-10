@@ -79,6 +79,7 @@ export function NotificationsPage() {
 
   const typeLabel = (type) => {
     const labels = {
+      DILIGENCE_INBOX_SENT: 'Diligência recebida na sua caixa',
       DILIGENCE_SEND: 'Diligência enviada',
       DILIGENCE_RECEIVE: 'Recebimento confirmado',
       DILIGENCE_RESPOND: 'Resposta registrada',
@@ -160,9 +161,9 @@ export function NotificationsPage() {
                 </div>
               </div>
               <button
-                onClick={() => openTask(item.entityId)}
+                onClick={() => item.entityType === 'TaskDiligence' ? navigate('/diligencias?recebida=' + encodeURIComponent(item.entityId)) : openTask(item.entityId)}
                 className="shrink-0 rounded-lg p-2 text-muted hover:bg-background hover:text-brand-900 transition-colors"
-                aria-label="Abrir tarefa"
+                aria-label={item.entityType === 'TaskDiligence' ? 'Abrir diligência' : 'Abrir tarefa'}
               >
                 <ArrowRight size={16} />
               </button>
