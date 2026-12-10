@@ -1,10 +1,15 @@
+import { pathToFileURL } from 'node:url';
 import { validateHmlApplication } from './config/hml.js';
 import { validateHmlSchema } from './infrastructure/database/hml-schema-versioned.js';
 import { runDatabaseCommand } from './infrastructure/database/connection-policy.js';
 import { createPrismaClient } from './infrastructure/database/prisma.js';
 import { createDatabaseRuntime, probeDatabase } from './infrastructure/database/readiness.js';
 
-await runDatabaseCommand('[SEAF] Inicialização', async () => {
+export function startBackend(options) {
+  return runDatabaseCommand('[SEAF] Inicialização', () => initialize(options));
+}
+
+async function initialize({ listen = listenForApi } = {}) {
   const [{ createApp }, { env }] = await Promise.all([import('./app.js'), import('./config/env.js')]);
   try { validateHmlApplication(); }
   catch (error) { console.error(error.message); process.exitCode = 1; return; }
@@ -37,8 +42,7 @@ await runDatabaseCommand('[SEAF] Inicialização', async () => {
     outbox: app.locals.outboxWorker,
     reconcile: () => app.locals.taskFiles.reconcile(),
   });
-  const server = app.listen({ port: env.port, ...(env.hml && { host: '127.0.0.1' }) }, () => {
-    console.info(`SEAF API escutando em http://localhost:${env.port}/api/v1`);
+  const server = listen(app, env, () => {
     void database.start();
   });
   let stopping;
@@ -59,4 +63,15 @@ await runDatabaseCommand('[SEAF] Inicialização', async () => {
   if (env.hml && process.connected) process.once('disconnect', shutdown);
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
-});
+}
+
+function listenForApi(app, env, onListening) {
+  return app.listen({ port: env.port, ...(env.hml && { host: '127.0.0.1' }) }, () => {
+    console.info(`SEAF API escutando em http://localhost:${env.port}/api/v1`);
+    onListening();
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await startBackend();
+}

@@ -157,6 +157,9 @@ export function createRelease() {
     for (const name of serverPaths) {
       cpSync(join(source, name), join(server, name), { recursive: true });
     }
+    for (const name of ['start.bat', 'stop.bat']) {
+      cpSync(join(source, 'scripts', 'windows', name), join(packageDir, name));
+    }
 
     writeFileSync(join(packageDir, 'RELEASE-WINDOWS.txt'), [
       'FLUXO - SEAF | Release Windows',
@@ -169,10 +172,15 @@ export function createRelease() {
       'Em server, execute npm ci --include=dev e npm run prisma:generate.',
       'Aplique as migracoes apenas pelo procedimento autorizado do S07.',
       'Leia server/docs/DEPLOYMENT-RUNBOOK.md e server/docs/MARIADB-TLS-S07.md.',
-      'Inicie a API como servico no destino com npm run start --workspace backend.',
-      'Sirva client por HTTPS com fallback da SPA para index.html.',
-      'Encaminhe /api/v1/ ao backend na PORT do .env, preservando o caminho.',
-      'Valide /api/v1/health e /api/v1/health/ready pelo proxy.',
+      'Execute start.bat para servir client e a API em /api/v1 na mesma porta (PORT).',
+      'Em producao, defina RELEASE_TLS_CERT e RELEASE_TLS_KEY em server/.env.',
+      'Use caminhos para o certificado PEM e a chave PEM existentes no destino.',
+      'A escuta padrao e 127.0.0.1. Defina RELEASE_WEB_HOST para publicar em outro endereco.',
+      'A URL de acesso deve corresponder a APP_BASE_URL e CORS_ORIGINS.',
+      'Execute stop.bat para encerrar a instancia. Consulte os logs em .fluxo-runtime.',
+      'Valide /api/v1/health e /api/v1/health/ready na URL anunciada por start.bat.',
+      'Com um proxy HTTPS ja configurado, use npm run start --workspace backend em server.',
+      'Nesse caso, sirva client pelo proxy e encaminhe /api/v1/ ao backend.',
       '',
       'Nota de seguranca (Prisma CLI):',
       '- prisma@7.10.1 / @prisma/config@7.10.1 incluem effect@3.20.0 (GHSA-7589-6fvf-x4pw).',
