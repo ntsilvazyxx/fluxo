@@ -827,7 +827,7 @@ model TaskFileBinary {
   file           TaskFile @relation(fields: [taskFileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([stagingPending, taskFileId])
-  @@map("task_file_binaries")
+  @@map("armazenamento_anexos_tarefas_diligencias")
 }
 
 model TaskCycleNote {
@@ -1241,7 +1241,7 @@ model ChatAttachmentBinary {
   attachment     ChatMessageAttachment @relation(fields: [attachmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([stagingPending, attachmentId])
-  @@map("chat_attachment_binaries")
+  @@map("armazenamento_anexos_chat")
 }
 
 /// Upload temporário privado. CLAIMED/PROMOTED são reservados à Fase 5.1.3.

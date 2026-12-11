@@ -114,6 +114,11 @@
       "name": "20261211120000_database_attachment_storage",
       "path": "migrations/20261211120000_database_attachment_storage/migration.sql",
       "sha256": "f466e2621f840c72b226ce631c3fd7e7ac56ade727e404be6217eb7326b9aea9"
+    },
+    {
+      "name": "20261211150000_rename_storage_tables_pt",
+      "path": "migrations/20261211150000_rename_storage_tables_pt/migration.sql",
+      "sha256": "ce1569de5cd5507e691739882f0757b4c178bb63f28e3690d193151d8ee43898"
     }
   ]
 }

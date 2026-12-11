@@ -137,8 +137,8 @@ Editar `.env` (sem versionar) preenchendo:
 > **Atenção:** `npm run db:migrate:deploy` é bloqueado por política S07 (`blockPrismaMigrate`). **Nunca** usar `prisma db push` ou `prisma migrate reset`.
 
 1. Provisionar temporariamente a conta DDL restrita ao schema alvo (`REQUIRE SSL`, sem privilégios globais).
-2. Executar o executor S07 homologado seguindo o manifesto `backend/prisma/s07-installation.json` para aplicar em ordem cronológica as **23 migrações** (`21` base em `backend/prisma/migrations/` + M22 `backend/prisma/hml-candidates/20261207150000_universal_diligence_rule_sets/migration.sql` + M23 `backend/prisma/migrations/20261211120000_database_attachment_storage/migration.sql`) tanto em `seaf_gestao_vm` quanto em `seaf_gestao_test_v22`.
-3. Comprovar em ambos os schemas: `23` migrações, `64` tabelas, `124` chaves estrangeiras, `38` triggers, `0` referências órfãs e auditoria append-only (`SQLSTATE 45000`).
+2. Executar o executor S07 homologado seguindo o manifesto `backend/prisma/s07-installation.json` para aplicar em ordem cronológica as **24 migrações** (`21` base em `backend/prisma/migrations/` + M22 `backend/prisma/hml-candidates/20261207150000_universal_diligence_rule_sets/migration.sql` + M23 `backend/prisma/migrations/20261211120000_database_attachment_storage/migration.sql` + M24 `backend/prisma/migrations/20261211150000_rename_storage_tables_pt/migration.sql`) tanto em `seaf_gestao_vm` quanto em `seaf_gestao_test_v22`.
+3. Comprovar em ambos os schemas: `24` migrações, `64` tabelas, `124` chaves estrangeiras, `38` triggers, `0` referências órfãs e auditoria append-only (`SQLSTATE 45000`).
 4. Revogar os privilégios temporários e aplicar `ACCOUNT LOCK` na conta DDL.
 
 ## 9. Seed estrutural
@@ -195,7 +195,7 @@ curl -fsS http://127.0.0.1:3010/api/v1/health/ready
 
 ## 16. Backup
 
-Executar dump integral via TLS (`--single-transaction --triggers --routines --hex-blob --max-allowed-packet=64M`) e backup do volume privado de anexos/staging, registrando SHA-256. Para binários no MariaDB, conferir contagens e `verifiedDigest` com `node backend/scripts/attachment-storage-transfer.js --verify`.
+Executar dump integral via TLS (`--single-transaction --triggers --routines --hex-blob --max-allowed-packet=64M`) e backup do volume privado de anexos/staging, registrando SHA-256. Para binários no MariaDB (`armazenamento_anexos_tarefas_diligencias` e `armazenamento_anexos_chat`), conferir contagens e `verifiedDigest` com `node backend/scripts/attachment-storage-transfer.js --verify`.
 
 ## 17. Restauração
 

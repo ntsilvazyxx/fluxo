@@ -77,10 +77,10 @@ describe('artefatos de migração', () => {
     assert.doesNotMatch(migration, /DROP\s+(DATABASE|SCHEMA)/i);
   });
 
-  it('mantém o manifesto s07-installation.json com as 23 migrações e checksums íntegros', async () => {
+  it('mantém o manifesto s07-installation.json com as 24 migrações e checksums íntegros', async () => {
     const raw = await readProjectFile('prisma/s07-installation.json');
     const manifest = JSON.parse(raw);
-    assert.equal(manifest.migrations.length, 23);
+    assert.equal(manifest.migrations.length, 24);
 
     let previousName = '';
     for (const entry of manifest.migrations) {
@@ -93,5 +93,6 @@ describe('artefatos de migração', () => {
 
     assert.equal(manifest.migrations[21].name, '20261207150000_universal_diligence_rule_sets');
     assert.equal(manifest.migrations[22].name, '20261211120000_database_attachment_storage');
+    assert.equal(manifest.migrations[23].name, '20261211150000_rename_storage_tables_pt');
   });
 });

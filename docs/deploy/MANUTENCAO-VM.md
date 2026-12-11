@@ -47,8 +47,8 @@
 
 ## 7. Backup e restauração
 
-- **Frequência recomendada:** backup diário do MariaDB (`mariadb-dump --single-transaction --triggers --routines --hex-blob --max-allowed-packet=64M` via TLS, preservando `task_file_binaries` e `chat_attachment_binaries`) + sincronização do volume privado de staging/anexos + registro de SHA-256.
-- **Ensaio de restauração:** validar periodicamente a restauração em schema temporário isolado (conferindo `23` migrações, `64` tabelas, `124` FKs, `38` triggers e `node backend/scripts/attachment-storage-transfer.js --verify`). A exportação/restauração via conector S07 já está homologada; a validação manual pela interface do HeidiSQL permanece pendente.
+- **Frequência recomendada:** backup diário do MariaDB (`mariadb-dump --single-transaction --triggers --routines --hex-blob --max-allowed-packet=64M` via TLS, preservando `armazenamento_anexos_tarefas_diligencias` e `armazenamento_anexos_chat`) + sincronização do volume privado de staging/anexos + registro de SHA-256.
+- **Ensaio de restauração:** validar periodicamente a restauração em schema temporário isolado (conferindo `24` migrações, `64` tabelas, `124` FKs, `38` triggers e `node backend/scripts/attachment-storage-transfer.js --verify`). A exportação/restauração via conector S07 já está homologada; a validação manual pela interface do HeidiSQL permanece pendente.
 - **Drivers de armazenamento (`local` / `database`):** com `database` ativo, manter `max_allowed_packet >= 64M` e ClamAV operacional. Em rollback para `local`, reidratar e conferir SHA-256 dos binários nos caminhos locais antes de alterar os drivers no `.env`.
 
 ## 8. Logs e monitoramento
