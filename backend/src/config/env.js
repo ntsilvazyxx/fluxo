@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hmlStoragePath } from './hml.js';
 import { validateProductionConfig } from './production-policy.js';
+import { storageDriver } from '../infrastructure/database/attachment-binary.js';
 
 dotenv.config({ path: new URL('../../../.env', import.meta.url), quiet: true });
 
@@ -93,7 +94,9 @@ export const env = Object.freeze({
   imageStoragePath:
     (hml ? hmlStoragePath('images') : process.env.IMAGE_STORAGE_PATH) ??
     fileURLToPath(new URL('../../storage/images', import.meta.url)),
+  imageStorageDriver: storageDriver(process.env.IMAGE_STORAGE_DRIVER, 'IMAGE_STORAGE_DRIVER'),
   attachmentStoragePath: (hml ? hmlStoragePath('attachments') : process.env.ATTACHMENT_STORAGE_PATH) ?? fileURLToPath(new URL('../../storage/attachments', import.meta.url)),
+  attachmentStorageDriver: storageDriver(process.env.ATTACHMENT_STORAGE_DRIVER, 'ATTACHMENT_STORAGE_DRIVER'),
   attachmentUploadTimeoutMs: parsePositiveInteger('TASK_FILE_RECEIVE_TIMEOUT_MS', process.env.TASK_FILE_RECEIVE_TIMEOUT_MS, 120000),
   attachmentTechnicalMaxBytes: parsePositiveInteger('TASK_FILE_ATTACHMENT_MAX_BYTES', process.env.TASK_FILE_ATTACHMENT_MAX_BYTES, 20 * 1024 * 1024),
   attachmentUserQuotaBytes: parsePositiveInteger('ATTACHMENT_USER_QUOTA_BYTES', process.env.ATTACHMENT_USER_QUOTA_BYTES, 100 * 1024 * 1024),
@@ -118,7 +121,7 @@ export const env = Object.freeze({
   taskFileVolumeId: process.env.TASK_FILE_VOLUME_ID,
   // Fase 5.1.1: contrato de storage privado do Chat. O recurso HTTP permanece desabilitado.
   chatAttachmentStorageEnabled: process.env.CHAT_ATTACHMENT_STORAGE_ENABLED === '1',
-  chatAttachmentStorageDriver: process.env.CHAT_ATTACHMENT_STORAGE_DRIVER ?? 'local',
+  chatAttachmentStorageDriver: storageDriver(process.env.CHAT_ATTACHMENT_STORAGE_DRIVER, 'CHAT_ATTACHMENT_STORAGE_DRIVER'),
   chatAttachmentStoragePath:
     (hml ? hmlStoragePath('chat-attachments') : process.env.CHAT_ATTACHMENT_STORAGE_PATH
       ? resolveRepositoryPath(process.env.CHAT_ATTACHMENT_STORAGE_PATH)

@@ -40,8 +40,16 @@ async function initialize({ listen = listenForApi } = {}) {
   const database = createDatabaseRuntime({
     probe: () => probeDatabase(prisma, requireTls),
     outbox: app.locals.outboxWorker,
-    reconcile: () => app.locals.taskFiles.reconcile(),
+    reconcile: app.locals.reconcileAttachments,
   });
+  if ([env.attachmentStorageDriver, env.chatAttachmentStorageDriver, env.imageStorageDriver].includes('database')) {
+    console.info(JSON.stringify({
+      event: 'attachment_storage_configuration',
+      attachments: env.attachmentStorageDriver,
+      chat: env.chatAttachmentStorageDriver,
+      images: env.imageStorageDriver,
+    }));
+  }
   const server = listen(app, env, () => {
     void database.start();
   });

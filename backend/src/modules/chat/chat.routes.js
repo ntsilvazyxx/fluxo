@@ -15,6 +15,7 @@ import { createChatMessageService } from './chat-message.service.js';
 import { createChatLockService } from './chat-lock.service.js';
 import { createChatController } from './chat.controller.js';
 import { createLocalChatAttachmentStorage } from './chat-attachment.local-storage.js';
+import { createChatAttachmentDatabaseStorage } from './chat-attachment.database-storage.js';
 import { createClamAvChatAttachmentScanner } from './chat-attachment-scanner.js';
 import { createChatAttachmentService } from './chat-attachment.service.js';
 import {
@@ -210,7 +211,9 @@ export const createTaskChatRouter = ({
   const messageService = createChatMessageService({
     prisma,
     storage: effectiveStorage,
-    config,
+    binaryStorage: config?.chatAttachmentStorageDriver === 'database'
+      ? createChatAttachmentDatabaseStorage(prisma, effectiveStorage)
+      : undefined,
   });
   const lockService = createChatLockService({ prisma });
 

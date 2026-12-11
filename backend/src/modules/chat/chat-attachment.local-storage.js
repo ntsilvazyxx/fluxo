@@ -310,6 +310,21 @@ export function createLocalChatAttachmentStorage({
     return { key: destinationKey, ...expected, replayed: false };
   };
 
+  async function openStream(key, kind) {
+    try {
+      const filePath = await resolveKey(key, kind);
+      await inspectPath(filePath, key);
+      const source = createReadStream(filePath, { flags: constants.O_RDONLY | NO_FOLLOW });
+      const output = new PassThrough();
+      pipeline(source, output).catch((error) => {
+        output.destroy(mapIoError(error, 'Não foi possível ler o objeto armazenado.'));
+      });
+      return output;
+    } catch (error) {
+      throw mapIoError(error, 'Não foi possível abrir o objeto armazenado.');
+    }
+  }
+
   const adapter = {
     createStagingKey() {
       return `staging/${randomId()}.upload`;
@@ -410,20 +425,8 @@ export function createLocalChatAttachmentStorage({
       });
     },
 
-    async openReadStream(objectKey) {
-      try {
-        const filePath = await resolveKey(objectKey, KINDS.OBJECT);
-        await inspectPath(filePath, objectKey);
-        const source = createReadStream(filePath, { flags: constants.O_RDONLY | NO_FOLLOW });
-        const output = new PassThrough();
-        pipeline(source, output).catch((error) => {
-          output.destroy(mapIoError(error, 'Não foi possível ler o objeto armazenado.'));
-        });
-        return output;
-      } catch (error) {
-        throw mapIoError(error, 'Não foi possível abrir o objeto armazenado.');
-      }
-    },
+    openReadStream: (key) => openStream(key, KINDS.OBJECT),
+    openStagingReadStream: (key) => openStream(key, KINDS.STAGING),
 
     async quarantine(key, { quarantineKey, ...integrity } = {}) {
       const { kind } = validateStorageKey(key);

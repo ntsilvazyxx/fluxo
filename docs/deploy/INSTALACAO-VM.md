@@ -63,6 +63,7 @@ server_id = 101
 character-set-server = utf8mb4
 collation-server = utf8mb4_unicode_ci
 sql_mode = IGNORE_SPACE,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION
+max_allowed_packet = 64M
 ```
 
 Reiniciar e executar hardening inicial (`mysql_secure_installation`):
@@ -129,14 +130,15 @@ Editar `.env` (sem versionar) preenchendo:
 - `DB_TRANSPORT=tls` e `DB_TLS_CA_FILE=/etc/seaf-fluxo/tls/ca.pem`
 - `TASK_FILE_VOLUME_ID` idêntico ao conteúdo de `.seaf-task-files-volume`
 - `MAIL_ENABLED=0` (durante homologação)
+- `ATTACHMENT_STORAGE_DRIVER`, `CHAT_ATTACHMENT_STORAGE_DRIVER` e `IMAGE_STORAGE_DRIVER`: padrão `local` nos modelos `.env`; definir como `database` para armazenar anexos e imagens em `LONGBLOB` no MariaDB (exige `max_allowed_packet >= 64M`, mantendo `TASK_FILE_VOLUME_ID` e `CHAT_ATTACHMENT_STORAGE_PATH` para staging/quarentena).
 
 ## 8. Migrações (Procedimento S07)
 
 > **Atenção:** `npm run db:migrate:deploy` é bloqueado por política S07 (`blockPrismaMigrate`). **Nunca** usar `prisma db push` ou `prisma migrate reset`.
 
 1. Provisionar temporariamente a conta DDL restrita ao schema alvo (`REQUIRE SSL`, sem privilégios globais).
-2. Executar o executor S07 homologado para aplicar as **21 migrações base** (`backend/prisma/migrations/`) e a **22ª migração** (`backend/prisma/hml-candidates/20261207150000_universal_diligence_rule_sets/migration.sql`) tanto em `seaf_gestao_vm` quanto em `seaf_gestao_test_v22`.
-3. Comprovar em ambos os schemas: `22` migrações, `62` tabelas, `122` chaves estrangeiras, `38` triggers, `0` referências órfãs e auditoria append-only (`SQLSTATE 45000`).
+2. Executar o executor S07 homologado seguindo o manifesto `backend/prisma/s07-installation.json` para aplicar em ordem cronológica as **23 migrações** (`21` base em `backend/prisma/migrations/` + M22 `backend/prisma/hml-candidates/20261207150000_universal_diligence_rule_sets/migration.sql` + M23 `backend/prisma/migrations/20261211120000_database_attachment_storage/migration.sql`) tanto em `seaf_gestao_vm` quanto em `seaf_gestao_test_v22`.
+3. Comprovar em ambos os schemas: `23` migrações, `64` tabelas, `124` chaves estrangeiras, `38` triggers, `0` referências órfãs e auditoria append-only (`SQLSTATE 45000`).
 4. Revogar os privilégios temporários e aplicar `ACCOUNT LOCK` na conta DDL.
 
 ## 9. Seed estrutural
@@ -193,7 +195,7 @@ curl -fsS http://127.0.0.1:3010/api/v1/health/ready
 
 ## 16. Backup
 
-Executar dump integral via TLS (`--single-transaction --triggers --routines --hex-blob`) e backup do volume privado de anexos, registrando SHA-256.
+Executar dump integral via TLS (`--single-transaction --triggers --routines --hex-blob --max-allowed-packet=64M`) e backup do volume privado de anexos/staging, registrando SHA-256. Para binários no MariaDB, conferir contagens e `verifiedDigest` com `node backend/scripts/attachment-storage-transfer.js --verify`.
 
 ## 17. Restauração
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
 
@@ -74,5 +75,23 @@ describe('artefatos de migração', () => {
     ]) assert.match(migration, new RegExp(token));
 
     assert.doesNotMatch(migration, /DROP\s+(DATABASE|SCHEMA)/i);
+  });
+
+  it('mantém o manifesto s07-installation.json com as 23 migrações e checksums íntegros', async () => {
+    const raw = await readProjectFile('prisma/s07-installation.json');
+    const manifest = JSON.parse(raw);
+    assert.equal(manifest.migrations.length, 23);
+
+    let previousName = '';
+    for (const entry of manifest.migrations) {
+      assert.ok(entry.name > previousName, `Ordem cronológica inválida: ${entry.name}`);
+      previousName = entry.name;
+      const sql = await readProjectFile(`prisma/${entry.path}`);
+      const digest = createHash('sha256').update(sql, 'utf8').digest('hex');
+      assert.equal(digest, entry.sha256, `Checksum divergente para ${entry.name}`);
+    }
+
+    assert.equal(manifest.migrations[21].name, '20261207150000_universal_diligence_rule_sets');
+    assert.equal(manifest.migrations[22].name, '20261211120000_database_attachment_storage');
   });
 });

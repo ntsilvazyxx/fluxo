@@ -4,6 +4,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import { createServer as createControlServer } from 'node:net';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
 import express from 'express';
 import helmet from 'helmet';
 import { startBackend } from '../../backend/src/server.js';
@@ -12,6 +13,7 @@ const clientPath = fileURLToPath(new URL('../../../client/', import.meta.url));
 const index = resolve(clientPath, 'index.html');
 const pipe = process.env.FLUXO_RELEASE_PIPE;
 const ready = process.env.FLUXO_RELEASE_READY;
+const local = process.argv[2] === '--local';
 
 function reportStartupError(message) {
   console.error(message);
@@ -21,7 +23,7 @@ function reportStartupError(message) {
 function listen(app, env, onListening) {
   const cert = process.env.RELEASE_TLS_CERT;
   const key = process.env.RELEASE_TLS_KEY;
-  const host = env.hml ? '127.0.0.1' : process.env.RELEASE_WEB_HOST || '127.0.0.1';
+  const host = local || env.hml ? '127.0.0.1' : process.env.RELEASE_WEB_HOST || '127.0.0.1';
   if (Boolean(cert) !== Boolean(key) || (!cert && (env.nodeEnv === 'production' || host !== '127.0.0.1'))) {
     reportStartupError('Configure RELEASE_TLS_CERT e RELEASE_TLS_KEY para publicar com HTTPS.');
   }
@@ -98,4 +100,20 @@ function listen(app, env, onListening) {
 if (!pipe || !ready) throw new Error('Inicie a aplicacao com start.bat.');
 // This listener terminates HTTP(S) itself; direct clients cannot set proxy identity headers.
 process.env.TRUST_PROXY = '0';
+if (local) {
+  dotenv.config({ path: new URL('../../.env', import.meta.url), quiet: true });
+  const origin = `http://127.0.0.1:${Number(process.env.PORT ?? 3001)}`;
+  Object.assign(process.env, {
+    NODE_ENV: 'development',
+    DB_TRANSPORT: 'loopback',
+    APP_BASE_URL: origin,
+    CORS_ORIGINS: origin,
+    COOKIE_SECURE: '0',
+  });
+  // Cache the backend configuration before removing values loaded from .env.
+  await import('../../backend/src/config/env.js');
+  for (const name of ['DB_TLS_CA_FILE', 'RELEASE_TLS_CERT', 'RELEASE_TLS_KEY']) {
+    delete process.env[name];
+  }
+}
 await startBackend({ listen });

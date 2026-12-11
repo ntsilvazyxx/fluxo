@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('start', 'stop')][string]$Action)
+param([Parameter(Mandatory)][ValidateSet('start', 'start-local', 'stop')][string]$Action)
 
 $ErrorActionPreference = 'Stop'
 $server = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
@@ -72,7 +72,9 @@ try {
     $env:FLUXO_RELEASE_READY = $ready
     $process = $null
     try {
-        $process = Start-Process -FilePath $nodeExe -ArgumentList 'scripts/windows/serve.mjs' `
+        $nodeArgs = @('scripts/windows/serve.mjs')
+        if ($Action -eq 'start-local') { $nodeArgs += '--local' }
+        $process = Start-Process -FilePath $nodeExe -ArgumentList $nodeArgs `
             -WorkingDirectory $server -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput (Join-Path $runtime 'fluxo.out.log') -RedirectStandardError $logPath
         [ordered]@{

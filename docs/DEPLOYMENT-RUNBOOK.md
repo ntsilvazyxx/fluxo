@@ -197,3 +197,96 @@ Os artefatos operacionais padronizados para implantação em instância única e
 - [ ] Ensaio de backup/restore coordenado (banco + storage) no host institucional com RPO/RTO e responsáveis definidos.
 - [ ] Autorização formal de janela e implantação em produção.
 - [ ] Aprovação por escrito da exceção técnica dos 3 advisories *high* em `effect <=3.22.0` via `prisma`/`@prisma/config` (CLI de dev/migração; ausente em runtime) e plano de acompanhamento upstream.
+
+## SDD-STORAGE-01 — Homologação e operação do armazenamento de anexos
+
+Esta seção documenta a migração M23 (`20261211120000_database_attachment_storage`), já promovida para `backend/prisma/migrations/`. Nos modelos `.env.example`, `.env.production.example` e `.env.vm.example`, os drivers permanecem com padrão `local`; no ambiente funcional (`seaf_gestao_functional`), após o aceite e a aplicação da M23 em 11/12/2026, os três drivers operam ativos em `database` via `.seaf-local.env`.
+
+### Arquitetura e configuração
+
+| Variável | Arquivos | Padrão |
+| --- | --- | --- |
+| `ATTACHMENT_STORAGE_DRIVER` | Tarefas, diligências e deliberações | `local` |
+| `IMAGE_STORAGE_DRIVER` | Imagens de tarefas | `local` |
+| `CHAT_ATTACHMENT_STORAGE_DRIVER` | Anexos de mensagens | `local` |
+
+Os valores aceitos são `local` e `database`. O backend carrega o `.env` na raiz da aplicação. O `iniciar_seaf.bat` passa os três valores de `.seaf-local.env` ao backend quando definidos no perfil. Mantenha as configurações de staging, scanner e volume. O volume com marcador `.seaf-task-files-volume` continua necessário para tarefas, diligências, deliberações e imagens. O chat usa `CHAT_ATTACHMENT_STORAGE_PATH` para staging e quarentena. O driver do chat é independente da chave `CHAT_ATTACHMENT_STORAGE_ENABLED`.
+
+O fluxo de tarefas usa `task_files` para reserva, aprovação, quotas e estado. A diligência e a deliberação vinculam `task_attachments` ao registro oficial. As imagens usam a mesma reserva. O chat registra uploads aprovados em `chat_attachment_uploads` e publica os respectivos metadados em `chat_message_attachments`. A M23 adiciona `task_file_binaries` e `chat_attachment_binaries`, com um `LONGBLOB` por registro pai. Os metadados e a auditoria permanecem nas tabelas existentes. Listagens consultam os metadados e, quando necessário, apenas a chave do binário. Downloads passam pelo controle de acesso existente e conferem tamanho e SHA-256.
+
+O ClamAV e as validações de formato continuam antes da publicação. A transação insere o binário junto com a publicação. A limpeza posterior atua sobre staging de novos uploads e pode ser retomada. A transferência de objetos históricos preserva os originais. A escolha do driver vale por categoria. O driver `database` só habilita downloads com binário íntegro no MariaDB. Registros sem aprovação verificável precisam de análise específica, ainda que exista um arquivo com hash correspondente.
+
+### Ensaio isolado antes da ativação
+
+1. Vincule a candidata M23 ao procedimento **Diagnosticar → Aplicar → Verificar** do S07. Use uma instância descartável aprovada, com datadir, porta e conta distintos, TLS estrito e uma restauração da M22. Confira identidade, histórico de migrações e tabela `task_file_gate`. O ensaio precisa de autorização para provisionar o destino e executar o DDL.
+2. Aplique a M23 pelo mecanismo S07 homologado para esse destino. Exercite o upload com ClamAV, a publicação, o download, RBAC, os limites, a concorrência e a exclusão lógica. Inclua tarefa, diligência, deliberação, imagem e chat. Simule uma falha antes do commit e outra após o commit, seguida de retomada. Verifique que consultas de listagem não retornam a coluna binária.
+3. Teste arquivos pequenos e próximos aos limites existentes. Meça latência, RSS, espaço InnoDB, log binário e duração de backup/restauração. Faça a exportação no HeidiSQL, restaure em destino autorizado separado e compare as contagens e o digest do verificador.
+4. Resolva a divergência entre a contagem atual do banco funcional e a evidência histórica da M22. Faça novo inventário sobre a origem confirmada antes de solicitar o aceite de ativação.
+
+O limite da coluna é 20 MiB. Os limites HTTP de cada fluxo e as quotas continuam a valer. A gravação via conector usa parâmetro binário e verifica `@@SESSION.max_allowed_packet` na transação, com 4 KiB de margem. O processo limita a quatro as transferências binárias simultâneas. Cada transferência pode carregar um objeto inteiro, além dos buffers internos do conector. O staging continua consumindo espaço temporário. O banco, os logs e as cópias crescem com o total de binários retidos, inclusive os associados a metadados excluídos logicamente. O dump hexadecimal usa aproximadamente dois caracteres por byte, além do SQL. Dimensione o pacote do cliente e do servidor conforme o maior comando real de restauração. [Variáveis do MariaDB](https://mariadb.com/docs/server/server-management/variables-and-modes/server-system-variables#max_allowed_packet)
+
+### Inventário, transferência e conferência
+
+Execute na raiz da aplicação. Configure o destino com o perfil protegido da operação. O relatório tem uma linha JSON por registro e um resumo agregado. Guarde o relatório individual em local protegido.
+
+```powershell
+node backend/scripts/attachment-storage-transfer.js --inventory-functional
+node backend/scripts/attachment-storage-transfer.js --inventory
+node backend/scripts/attachment-storage-transfer.js --verify
+```
+
+Use `--inventory-functional` para o inventário somente leitura de `seaf_gestao_functional@127.0.0.1:3306`, com o perfil `.seaf-local.env`. Use `--inventory` para o destino configurado em `DATABASE_URL`. Depois da aplicação autorizada da M23, pause novos uploads, drene o staging pendente e use uma conta de transferência aprovada pelo S07. Substitua o alvo do exemplo pela identidade autorizada.
+
+```powershell
+node backend/scripts/attachment-storage-transfer.js --transfer 'schema_autorizado@host-do-certificado:3306'
+node backend/scripts/attachment-storage-transfer.js --verify
+```
+
+A transferência exige TLS e correspondência literal do destino. O processo verifica o arquivo pela chave original, grava em transação, relê os bytes e confere o SHA-256. Na retomada, relê os binários já gravados. `TRANSFERRED` e `ALREADY_VERIFIED` indicam sucesso por item. Trate registros ausentes, divergentes ou sem aprovação antes de decidir o corte. A presença de um arquivo com outra chave é insuficiente para vinculá-lo ao registro histórico. O código de saída 2 da transferência indica que há itens a revisar.
+
+### Backup SQL e restauração pelo HeidiSQL
+
+1. Em uma janela consistente, registre o resultado de `--verify` na origem. No HeidiSQL, use **Export database as SQL** e selecione estrutura, dados em **INSERT**, os objetos do schema e as tabelas binárias. Use saída em arquivo SQL. Preserve o histórico de migrações, triggers e vínculos. Confira que o arquivo representa o binário com literais hexadecimais e que o tamanho do maior `INSERT` cabe no destino. [Exportação SQL do HeidiSQL](https://www.heidisql.com/help.php#export)
+2. Em um destino vazio aprovado, com TLS e versão compatível, confira nomes de schemas e comandos `USE` do dump. Selecione o schema de restauração e execute o arquivo por **File → Run SQL file**, com a codificação da exportação. Guarde o dump com o mesmo controle de acesso aplicado ao banco. [Importação SQL do HeidiSQL](https://www.heidisql.com/help.php#import)
+3. Aponte `--verify` para a restauração. Compare `binaryCounts`, os totais por categoria e `verifiedDigest` com a origem. O verificador relê os bytes e só inclui no digest entradas com tamanho e SHA-256 válidos. Confira também a estrutura, o histórico S07 e um download autorizado de cada tipo com o driver `database`. O código de saída 2 indica divergências em binários gravados. Revise separadamente os itens `MISSING_BINARY`.
+
+### Reversão
+
+Antes de gravar anexos exclusivamente no banco, volte os drivers afetados para `local` e reinicie com os volumes originais em uso. Preserve as tabelas aditivas e o catálogo de transferência. Depois da primeira gravação exclusiva no MariaDB, pause novas publicações e preserve os binários. Para voltar ao driver local, prepare e homologue a reidratação dos novos objetos pelos caminhos esperados, confira SHA-256 e teste os downloads antes de mudar o driver. Uma reversão que envolva restaurar um backup anterior depende de aprovação para reconciliar gravações ocorridas após o snapshot.
+
+### Resultado da homologação isolada em 11/12/2026
+
+- A M23 foi aplicada em `seaf_gestao_test_v22` na instância existente `127.0.0.1:3313`, ID `331300`, com TLS 1.3 e executor DDL separado. Os 22 checksums anteriores foram conferidos. O SHA-256 da candidata é `f466e2621f840c72b226ce631c3fd7e7ac56ade727e404be6217eb7326b9aea9`.
+- A sessão Prisma confirmou `max_allowed_packet=64 MiB`. A campanha HTTP publicou e baixou anexos de tarefa, diligência, imagem e chat. Conferiu tamanho e SHA-256 e recusou os downloads de um usuário externo. O maior anexo tinha 19 MiB. O ClamAV 1.5.5 aprovou os arquivos de prova e recusou um texto marcado por uma assinatura de teste exclusiva da campanha. Uma tentativa anterior com assinaturas desatualizadas recusou o upload.
+- O ensaio de importação dos quatro binários repetiu os downloads com volumes físicos vazios. O dump completo foi restaurado em uma cópia fria do schema de teste em `127.0.0.1:3315`, ID `331500`, também em TLS 1.3. A comparação confirmou a estrutura e os digests das 64 tabelas, 7.380 linhas e 10 binários. A exportação e a restauração usaram o conector Node com a política S07. A interface do HeidiSQL ficou para a homologação do procedimento operacional.
+- O rollback reidratou os quatro arquivos em novos volumes locais, conferiu os hashes e repetiu os downloads no driver `local`. As contas temporárias foram bloqueadas e tiveram os grants revogados. A instância de origem voltou a somente leitura e ao pacote de 16 MiB. As duas instâncias de ensaio foram desligadas.
+- O dump pré-reset do funcional, conferido pelo checksum, contém 136 linhas em `task_files`, 38 em `task_attachments` e 98 em `task_images`. A rotina arquivada previa apagar essas tabelas. A consulta atual, em transação somente leitura, retornou zero nas três e confirmou 22 migrações. A evidência é compatível com a limpeza operacional. O relatório de conclusão do reset está ausente dos artefatos consultados, e o log binário está desativado na instância atual.
+- A campanha `npm run check` passou com 739 testes de backend e 269 de frontend, TypeScript, build e Prisma Validate. O ESLint registrou zero erros e sete avisos. O banco funcional aguarda autorização específica para M23 e ativação do driver.
+
+### Preparação da janela do funcional
+
+O XAMPP iniciou `127.0.0.1:3306` com `--defaults-file=C:\xampp\mysql\bin\my.ini`. O valor atual em `[mysqld]` e nas sessões da aplicação é 1 MiB. A mudança proposta usa `SET GLOBAL max_allowed_packet=67108864` na janela e persiste `max_allowed_packet=64M` nessa seção do arquivo. O valor global passa a valer para conexões novas de **todos** os schemas da instância. Os buffers começam no valor de `net_buffer_length` e crescem conforme o volume de tráfego. A janela deve prever mais memória se vários clientes enviarem comandos grandes ao mesmo tempo. A aplicação será reciclada para abrir um pool novo. O plano dispensa reiniciar MariaDB. [Variáveis do MariaDB](https://mariadb.com/docs/server/server-management/variables-and-modes/server-system-variables#max_allowed_packet)
+
+Na janela, confirme a ausência de sessões de aplicação no schema autorizado e faça o dump completo protegido antes do DDL. Registre o checksum e a assinatura dos dados preservados. Separe as contas de backup, DDL e aplicação conforme o procedimento S07. A conta temporária de DDL deve ter `REQUIRE SSL`, escopo exato, registro dos dois passos e bloqueio com revogação ao final. Confira 23 migrações, 64 tabelas, 124 FKs, zero órfãos e a assinatura dos 38 triggers. Exercite a auditoria com inserção, recusa de alteração e exclusão, e rollback da transação de prova.
+
+A pré-verificação em leitura encontrou zero anexos anteriores. Repita o inventário dentro da janela para decidir se a transferência é necessária. Antes de ativar os drivers, confirme uma varredura conclusiva com a base de assinaturas ativa. A cópia testada em separado na pré-verificação aprovou a amostra benigna. A configuração de armazenamento persistente é selecionada no `.seaf-local.env` quando iniciada pelo `iniciar_seaf.bat`.
+
+### Checklist do HeidiSQL no funcional
+
+1. Abra uma sessão autorizada pelo DBA em `127.0.0.1:3306` com validação da CA e da identidade do servidor. Confira o schema `seaf_gestao_functional` e confirme a cifra da sessão com `SHOW SESSION STATUS LIKE 'Ssl_cipher'`.
+2. Clique com o botão direito no schema e abra **Export database as SQL**. Selecione somente esse schema e marque todas as suas tabelas e objetos, incluindo triggers, `_prisma_migrations`, `task_file_binaries` e `chat_attachment_binaries`.
+3. Use **Table(s) → Create**, **Data → INSERT** e **Output → Single .sql file**. Mantenha **Drop** desmarcado. Mantenha **Database(s) → Create** desmarcado quando o destino isolado já estiver provisionado. Use um arquivo em diretório protegido. [Exportação SQL do HeidiSQL](https://www.heidisql.com/help.php?place=btnHelpSQLExport)
+4. Com destino validado em 64 MiB, use **Max INSERT size** de 49.152 KB como ponto de partida. Um binário de 20 MiB ocupa cerca de 40 MiB em hexadecimal. Confira no dump o maior comando, os literais hexadecimais nas tabelas binárias e os 38 triggers. Registre o SHA-256 do arquivo com `Get-FileHash -Algorithm SHA256`. [Tamanho das instruções de exportação](https://www.heidisql.com/help.php?place=btnHelpSQLExport)
+5. Faça a restauração apenas em um destino isolado aprovado. Compare a estrutura, contagens e o `verifiedDigest` do modo `--verify` com a origem. A prova pela interface está pendente para a Etapa 3.
+
+### Aplicação da M23 no funcional em 11/12/2026
+
+O DBA aprovou o encerramento das quatro conexões ociosas do HeidiSQL no schema funcional. A identificação foi cruzada com as conexões TCP locais do HeidiSQL, e nenhuma das quatro mantinha transação InnoDB aberta. A pausa foi restrita ao frontend e ao backend do Fluxo. O MariaDB da porta `3306` manteve o mesmo processo.
+
+O backup final por TLS inclui as 62 tabelas pré-M23, os 38 triggers e 272 registros. As duas cópias protegidas têm SHA-256 `21d807c7cd365bcfe4bef30c9299c6ca379a4fd72d63fe41ccb4d2a91406ad31`. O inventário final retornou zero anexos e imagens. O volume original foi copiado com conferência de hash, e a etapa de transferência foi dispensada.
+
+O executor registrou 23 migrações, 64 tabelas, 124 chaves estrangeiras e zero órfãos. Os dados anteriores e o digest dos 38 triggers foram preservados. A prova de auditoria confirmou inserção, recusa de alteração e exclusão, e rollback da linha de prova. A conta temporária de DDL teve os privilégios revogados e o bloqueio foi confirmado por uma conexão recusada.
+
+O servidor aplica 64 MiB às novas sessões e o valor foi persistido na seção `[mysqld]` do `my.ini` efetivamente utilizado. O ClamAV aprovou um arquivo benigno após a atualização da base diária, cuja versão anterior foi preservada. O perfil `.seaf-local.env` seleciona `database` para anexos, chat e imagens. O backend confirmou os três valores no início da execução. Frontend e prontidão da API retornaram HTTP 200 após o reinício do Fluxo.
+
+A campanha funcional passou por login, consulta ao Kanban, criação e aceite de tarefa e publicação de quatro arquivos fictícios em tarefa, diligência, imagem e chat. O banco confirmou tamanho e SHA-256 de todos os binários. Os downloads continuaram funcionando após a limpeza do staging, com os objetos ausentes nos caminhos locais. Um usuário externo recebeu HTTP 404 em cada caso. A campanha confirmou três eventos de auditoria vinculados ao teste. As três contas sintéticas foram inativadas e suas sessões revogadas. A tarefa, os anexos e a trilha do teste foram preservados. O verificador independente confirmou três binários no catálogo de tarefas e um no chat, com digest `c67fb9b3f27eb977f21c0491a07cabe5edd143d5f3dafe2bc786f087b05116a6`.

@@ -116,7 +116,7 @@ export const createImageService = ({ prisma, taskFiles }) => ({
         requests: { where: { type: 'RETURN', status: 'PENDING' }, select: { id: true } },
       },
     });
-    const approved = await taskFiles.approvedKeys(images);
+    const approved = await taskFiles.approvedKeys(images, 'image');
     return {
       images: images.map((image) => presentImage(image, actor, task.currentCycleId, approved.has(image.storageKey))),
       permissions: {
@@ -160,7 +160,7 @@ export const createImageService = ({ prisma, taskFiles }) => ({
           throw new AppError(422, 'IMAGE_LIMIT_REACHED', 'O ciclo jÃ¡ possui dez imagens ativas.');
         }
 
-        await taskFiles.publish(tx, { taskId, uploadedById: request.auth.userId, files: [file] });
+        await taskFiles.publish(tx, { taskId, uploadedById: request.auth.userId, files: [file], kind: 'image' });
         const image = await tx.taskImage.create({
           data: {
             id: imageId,
@@ -199,7 +199,7 @@ export const createImageService = ({ prisma, taskFiles }) => ({
     if (result.replayed) {
       const image = await findVisibleImage(prisma, request.auth, result.body.id);
       if (image.deletedAt) throw missingImage();
-      const handle = await taskFiles.openPublished(image);
+      const handle = await taskFiles.openPublished(image, 'image');
       await handle.close();
     }
     return result;
@@ -208,7 +208,7 @@ export const createImageService = ({ prisma, taskFiles }) => ({
   async content(actor, imageId) {
     const image = await findVisibleImage(prisma, actor, imageId);
     if (image.deletedAt) throw missingImage();
-    const handle = await taskFiles.openPublished(image);
+    const handle = await taskFiles.openPublished(image, 'image');
     return {
       stream: handle.createReadStream({ start: 0 }),
       mimeType: image.mimeType,

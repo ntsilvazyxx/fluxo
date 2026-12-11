@@ -1,0 +1,119 @@
+{
+  "migrations": [
+    {
+      "name": "20261111170000_init_persistence",
+      "path": "migrations/20261111170000_init_persistence/migration.sql",
+      "sha256": "a5a4c2f4f6244de5fa12c2a6cba289c820ff202190a08cd964e32ef0279c18db"
+    },
+    {
+      "name": "20261111171000_add_integrity_constraints",
+      "path": "migrations/20261111171000_add_integrity_constraints/migration.sql",
+      "sha256": "4a126d353386b6b566164276c538727345bb9793dc2de425179811f64d97466d"
+    },
+    {
+      "name": "20261112110000_calendar_history_guards",
+      "path": "migrations/20261112110000_calendar_history_guards/migration.sql",
+      "sha256": "c7c3e1e34938419397a0a26168e008194155914ba841154d757c614728c9b151"
+    },
+    {
+      "name": "20261112233000_auth_mfa_sessions",
+      "path": "migrations/20261112233000_auth_mfa_sessions/migration.sql",
+      "sha256": "00c45f1fdbbcb8edd944e136948cf111e66008ef88e8620fc37ac733db27426c"
+    },
+    {
+      "name": "20261113001000_retire_mfa_preserve_history",
+      "path": "migrations/20261113001000_retire_mfa_preserve_history/migration.sql",
+      "sha256": "4a5e47d5c76b3a05855d3946ffa402eec24280d2ceaf6655985de15a74832d72"
+    },
+    {
+      "name": "20261113120000_running_clock_attachments",
+      "path": "migrations/20261113120000_running_clock_attachments/migration.sql",
+      "sha256": "83cac05665079bdddc1d6dbd7ffd97267a91d44771849ca8faf2ef1de18fb4de"
+    },
+    {
+      "name": "20261117120000_add_user_task_preferences",
+      "path": "migrations/20261117120000_add_user_task_preferences/migration.sql",
+      "sha256": "45233c140c287a9fc16ac2ba07b0c349f7e23277958b6ef79691ebafe6a7ab28"
+    },
+    {
+      "name": "20261117200000_add_task_comments",
+      "path": "migrations/20261117200000_add_task_comments/migration.sql",
+      "sha256": "46866f39049373971eb88137d2156cb85cba4d97b2b30590df9b624411c67aa2"
+    },
+    {
+      "name": "20261118140000_add_sigadoc_process_to_tasks",
+      "path": "migrations/20261118140000_add_sigadoc_process_to_tasks/migration.sql",
+      "sha256": "6b2bf1d66afae07f9a6ab65a3f6848788c63922eab19a5ffae9e4c4920b51f2d"
+    },
+    {
+      "name": "20261122020000_add_task_chat_module",
+      "path": "migrations/20261122020000_add_task_chat_module/migration.sql",
+      "sha256": "1291fcfcf5f90118978389cb0c911f5da0f42135c2466f4bc2c1d3c746f23472"
+    },
+    {
+      "name": "20261123010000_add_chat_attachment_staging",
+      "path": "migrations/20261123010000_add_chat_attachment_staging/migration.sql",
+      "sha256": "e8e5b4524d85b7f752ac5338d71eccf3fdca54b25fa8cedee659d6f807e3c7f4"
+    },
+    {
+      "name": "20261127120000_bind_password_recovery_to_verified_email",
+      "path": "migrations/20261127120000_bind_password_recovery_to_verified_email/migration.sql",
+      "sha256": "3cb2105c78bd1a197c78bdc62ec98bc2b88a8299eb364be0973c6d4df08bdb74"
+    },
+    {
+      "name": "20261127130000_secure_task_files",
+      "path": "migrations/20261127130000_secure_task_files/migration.sql",
+      "sha256": "bf848899f83e446afc023a42a46d62d1fe14d986a4ba3954a8eab88d5bc8d55f"
+    },
+    {
+      "name": "20261127140000_session_inactivity",
+      "path": "migrations/20261127140000_session_inactivity/migration.sql",
+      "sha256": "c0116e82b2fcc5a2612167ad9f41f4948f1cdf2da2464f251ca1d9774675bc83"
+    },
+    {
+      "name": "20261203150000_task_links",
+      "path": "migrations/20261203150000_task_links/migration.sql",
+      "sha256": "5d59cbf14861c52c285f63fc72a4a443028870a2e32a2c223fc9e30f08f9affe"
+    },
+    {
+      "name": "20261204130000_task_deliberations",
+      "path": "migrations/20261204130000_task_deliberations/migration.sql",
+      "sha256": "deb98ba65151dd224f2d734284076862562c275556440e742199dccd172e9b82"
+    },
+    {
+      "name": "20261204131000_administrative_catalog",
+      "path": "migrations/20261204131000_administrative_catalog/migration.sql",
+      "sha256": "0bb7e5ad351356e81ecaeef100c5424cf39534b65b7ca5c10b8a04e5a391fabe"
+    },
+    {
+      "name": "20261204132000_task_process_binding",
+      "path": "migrations/20261204132000_task_process_binding/migration.sql",
+      "sha256": "d271010c25890fad40792cb22fae154ece5bb3bb5d1c61bd8a9cfaacda38bea1"
+    },
+    {
+      "name": "20261204133000_task_diligences",
+      "path": "migrations/20261204133000_task_diligences/migration.sql",
+      "sha256": "0bea3efa8b3cb3b344782c1e71e38e04151cb02ad8d3712cc9c5181f87d86cc0"
+    },
+    {
+      "name": "20261204134000_administrative_leaves",
+      "path": "migrations/20261204134000_administrative_leaves/migration.sql",
+      "sha256": "07248b9c3532b9d729f98a236c42beb76f0d363304a5dca4af1c6a624cbd3d53"
+    },
+    {
+      "name": "20261204135000_task_administrative_manifestations",
+      "path": "migrations/20261204135000_task_administrative_manifestations/migration.sql",
+      "sha256": "f708552105138778daae3110ca5f92e43c64acf430cbeb167312c29057ffe9f8"
+    },
+    {
+      "name": "20261207150000_universal_diligence_rule_sets",
+      "path": "hml-candidates/20261207150000_universal_diligence_rule_sets/migration.sql",
+      "sha256": "b16fd983f9f3825f98df773041eb86e1b06a89fe2a6cfccb0ba971fab06610d0"
+    },
+    {
+      "name": "20261211120000_database_attachment_storage",
+      "path": "migrations/20261211120000_database_attachment_storage/migration.sql",
+      "sha256": "f466e2621f840c72b226ce631c3fd7e7ac56ade727e404be6217eb7326b9aea9"
+    }
+  ]
+}

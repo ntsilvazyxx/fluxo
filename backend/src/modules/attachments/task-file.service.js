@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { runCriticalTransaction } from '../../infrastructure/database/transaction.js';
+import { openAttachmentBinary, storeAttachmentBinary } from '../../infrastructure/database/attachment-binary.js';
 import { AppError } from '../../shared/errors/app-error.js';
 
 const temporary = ['RECEIVING', 'SCANNING', 'STAGED', 'CLEANUP'];
@@ -24,6 +25,7 @@ function physicalPolicy(config) {
 }
 
 export function createTaskFileService({ prisma, config, storage, scanner, now = () => new Date() }) {
+  const database = (kind) => (kind === 'image' ? config.imageStorageDriver : config.attachmentStorageDriver) === 'database';
   const critical = (operation) => runCriticalTransaction(prisma, operation);
   const fromNow = (milliseconds) => new Date(now().getTime() + milliseconds);
   const graceMs = 60_000;
@@ -166,7 +168,7 @@ export function createTaskFileService({ prisma, config, storage, scanner, now = 
         return { ...row, ...metadata };
       });
     },
-    async publish(tx, { taskId, uploadedById, files }) {
+    async publish(tx, { taskId, uploadedById, files, kind }) {
       if (!files.length) return;
       await lockQuota(tx);
       const records = await tx.taskFile.findMany({ where: { id: { in: files.map(({ id }) => id) } } });
@@ -177,7 +179,7 @@ export function createTaskFileService({ prisma, config, storage, scanner, now = 
         assertCurrent(row, 'STAGED');
         if (row.uploadedById !== uploadedById || row.storageKey !== file.storageKey ||
             row.sizeBytes !== BigInt(file.sizeBytes) || row.checksum !== file.checksum) throw pending();
-        await assertObject(row.storageKey, row.sizeBytes, row.checksum);
+        if (!database(kind)) await assertObject(row.storageKey, row.sizeBytes, row.checksum);
         bytes += row.sizeBytes;
       }
       const task = await activeMetadata(tx, { cycle: { taskId } });
@@ -185,30 +187,43 @@ export function createTaskFileService({ prisma, config, storage, scanner, now = 
       if (task.count + files.length > config.taskFileTaskCount ||
           task.bytes + bytes > BigInt(config.taskFileTaskBytes) ||
           user.bytes + bytes > BigInt(config.taskFileUserBytes)) throw quota();
+      if (database(kind)) {
+        for (const row of records) {
+          await storeAttachmentBinary(tx, 'taskFileBinary', { taskFileId: row.id }, {
+            size: row.sizeBytes, sha256: row.checksum, stagingPending: true,
+            open: async () => (await storage.openVerified(row.storageKey, row.sizeBytes, row.checksum)).createReadStream({ start: 0 }),
+          });
+        }
+      }
       await tx.taskFile.updateMany({
         where: { id: { in: files.map(({ id }) => id) } }, data: { state: 'PUBLISHED', expiresAt: null },
       });
     },
-    async openPublished(file) {
+    async openPublished(file, kind) {
       const row = await prisma.taskFile.findUnique({ where: { storageKey: file.storageKey } });
       if (row?.state !== 'PUBLISHED' || row.sizeBytes !== file.sizeBytes || row.checksum !== file.checksum ||
           row.uploadedById !== file.uploadedById) throw pending();
       try {
+        if (database(kind)) {
+          return await openAttachmentBinary(prisma.taskFileBinary, { taskFileId: row.id }, row.sizeBytes, row.checksum);
+        }
         return await storage.openVerified(row.storageKey, row.sizeBytes, row.checksum);
       } catch {
         throw unavailable();
       }
     },
-    async approvedKeys(files) {
+    async approvedKeys(files, kind) {
       if (!files.length) return new Set();
       const rows = await prisma.taskFile.findMany({
         where: { storageKey: { in: files.map(({ storageKey }) => storageKey) }, state: 'PUBLISHED' },
-        select: { storageKey: true, sizeBytes: true, checksum: true },
+        select: { storageKey: true, sizeBytes: true, checksum: true, ...(database(kind) && {
+          binary: { select: { taskFileId: true } },
+        }) },
       });
       const filesByKey = new Map(files.map((file) => [file.storageKey, file]));
       return new Set(rows.filter((row) => {
         const file = filesByKey.get(row.storageKey);
-        return row.sizeBytes === file.sizeBytes && row.checksum === file.checksum;
+        return row.sizeBytes === file.sizeBytes && row.checksum === file.checksum && (!database(kind) || row.binary);
       }).map(({ storageKey }) => storageKey));
     },
     discard,
@@ -226,11 +241,30 @@ export function createTaskFileService({ prisma, config, storage, scanner, now = 
           console.error(JSON.stringify({ event: 'task_file_cleanup_failed', fileId: id }));
         }
       }
+      const databaseEnabled = database() || database('image');
       const published = await prisma.taskFile.findMany({
         where: { state: 'PUBLISHED', ...(publishedCursor && { id: { gt: publishedCursor } }) },
-        orderBy: { id: 'asc' }, take: 100, select: { id: true, storageKey: true },
+        orderBy: { id: 'asc' }, take: 100, select: {
+          id: true, storageKey: true,
+          ...(databaseEnabled && { sizeBytes: true, checksum: true, binary: { select: { stagingPending: true } } }),
+        },
       });
       for (const row of published) {
+        if (row.binary) {
+          if (row.binary.stagingPending) {
+            try {
+              const verified = await openAttachmentBinary(prisma.taskFileBinary, { taskFileId: row.id }, row.sizeBytes, row.checksum);
+              await verified.close();
+              await storage.remove(row.storageKey);
+              await prisma.taskFileBinary.update({
+                where: { taskFileId: row.id }, data: { stagingPending: false }, select: { taskFileId: true },
+              });
+            } catch {
+              console.error(JSON.stringify({ event: 'task_file_cleanup_failed', fileId: row.id }));
+            }
+          }
+          continue;
+        }
         if (!await storage.exists(row.storageKey)) {
           console.error(JSON.stringify({ event: 'task_file_published_object_missing', fileId: row.id }));
         }

@@ -11,6 +11,8 @@ backend/storage/
 !.env.vm.example
 .seaf-local.env
 .seaf-pids.json
+.seaf-pids.*.json
+*.clixml
 *.log
 .DS_Store
 Thumbs.db

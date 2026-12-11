@@ -52,7 +52,7 @@ async function fixture(t, { configOverride = {}, hooks = {} } = {}) {
     id: cycleId, taskId, cycleNumber: 1, status: 'IN_PROGRESS', closedAt: null, version: 1,
     assignments: [{ userId: actorId, endedAt: null }], requests: [],
   };
-  const state = { taskFile: [], stagedUpload: [], taskAttachment: [], taskImage: [], idempotencyKey: [] };
+  const state = { taskFile: [], taskFileBinary: [], stagedUpload: [], taskAttachment: [], taskImage: [], idempotencyKey: [] };
   let queue = Promise.resolve();
   const repository = (draft) => {
     const db = {};
@@ -69,7 +69,14 @@ async function fixture(t, { configOverride = {}, hooks = {} } = {}) {
       const selected = (where) => list.filter((row) => matches(view(row), where));
       const modify = (row, changes) => Object.assign(row, changes);
       db[name] = {
-        findMany: async ({ where, take }) => selected(where).slice(0, take).map(view),
+        findMany: async ({ where, take, select }) => selected(where).slice(0, take).map((row) => {
+          if (!select?.binary) return view(row);
+          const binary = draft.taskFileBinary.find(({ taskFileId }) => taskFileId === row.id);
+          assert.equal(select.binary.select.content, undefined);
+          return { ...row, binary: binary ? {
+            taskFileId: binary.taskFileId, stagingPending: binary.stagingPending,
+          } : null };
+        }),
         findFirst: async ({ where }) => selected(where).map(view)[0] ?? null,
         findUnique: async ({ where }) => selected(where).map(view)[0] ?? null,
         count: async ({ where }) => selected(where).length,
@@ -115,7 +122,7 @@ async function fixture(t, { configOverride = {}, hooks = {} } = {}) {
     taskAssignment: { findFirst: async ({ where }) => where.userId === actorId ? { id: 'assignment-test' } : null },
     teamManager: { findFirst: async () => null },
     auditEvent: { create: async () => {} },
-    $queryRaw: async () => [{ id: 1 }],
+    $queryRaw: async () => [{ id: 1, count: 3, bytes: 64 * 1024 * 1024 }],
   };
   const prisma = { ...fixtures };
   for (const name of Object.keys(state)) {
@@ -179,6 +186,60 @@ it('aceita arquivo no limite exato, publica bytes inspecionados e nega acesso fo
   assert.equal((await db.list()).status, 404);
   assert.equal((await db.download(id)).status, 404);
   assert.equal((await db.remove(id)).status, 404);
+});
+
+it('publica anexos e imagens em MariaDB, limpa staging e mantém autorização e metadados', async (t) => {
+  const db = await fixture(t, { configOverride: { attachmentStorageDriver: 'database', imageStorageDriver: 'database' } });
+  const staged = await db.stage();
+  const attachment = await db.publish(staged.body.data.id);
+  assert.equal(attachment.status, 201, attachment.text);
+  const [{ id }] = attachment.body.data.attachments;
+  const picture = await db.gallery();
+  assert.equal(picture.status, 201, picture.text);
+  assert.equal(db.state.taskFileBinary.length, 2);
+  assert.equal((await db.disk()).length, 2);
+  await db.files.reconcile();
+  assert.deepEqual(await db.disk(), []);
+  assert.ok(db.state.taskFileBinary.every((row) => !row.stagingPending));
+  assert.equal((await db.list()).body.data.attachments[0].verificationStatus, 'VERIFIED');
+  assert.deepEqual((await db.download(id)).body, image());
+  assert.deepEqual((await db.downloadImage(db.state.taskImage[0].id)).body, image());
+  assert.equal((await db.download(id, db.auth.outsider)).status, 404);
+  db.state.taskFileBinary[0].content[0] ^= 1;
+  assert.equal((await db.download(id)).status, 503);
+});
+
+it('reverte publicação quando o binário falha e preserva o staging para retomada', async (t) => {
+  const db = await fixture(t, { configOverride: { attachmentStorageDriver: 'database' }, hooks: { failModel: 'taskAttachment' } });
+  const staged = await db.stage();
+  const id = staged.body.data.id;
+  assert.equal((await db.publish(id)).status, 500);
+  assert.equal(db.state.taskFileBinary.length, 0);
+  assert.equal(db.state.taskFile[0].state, 'STAGED');
+  assert.equal((await db.disk()).length, 1);
+  db.hooks.failModel = undefined;
+  assert.equal((await db.publish(id)).status, 201);
+});
+
+it('serve anexo de diligência pelo mesmo binário após confirmar o destinatário', async (t) => {
+  const db = await fixture(t, { configOverride: { attachmentStorageDriver: 'database' } });
+  const staged = await db.stage();
+  const result = await db.publish(staged.body.data.id);
+  assert.equal(result.status, 201, result.text);
+  const [attachment] = db.state.taskAttachment;
+  const diligenceId = randomUUID();
+  db.prisma.taskDiligenceAttachment = {
+    findFirst: async ({ where }) => (
+      where.event.diligence.recipientId === actorId && where.event.diligence.id === diligenceId &&
+      where.attachmentId === attachment.id ? { attachment } : null
+    ),
+  };
+  await db.files.reconcile();
+  const url = `/api/v1/tasks/diligences/inbox/${diligenceId}/attachments/${attachment.id}`;
+  const response = await request(db.app).get(url).auth(db.auth.john, { type: 'bearer' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, image());
+  assert.equal((await request(db.app).get(url).auth(db.auth.outsider, { type: 'bearer' })).status, 404);
 });
 
 it('bloqueia excesso durante upload chunked sem comprimento declarado e limpa falhas de validação', async (t) => {

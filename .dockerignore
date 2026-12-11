@@ -6,6 +6,8 @@
 !.env.production.example
 .seaf-local.env
 .seaf-pids.json
+.seaf-pids.*.json
+*.clixml
 .artifacts
 node_modules
 backend/storage
@@ -16,3 +18,4 @@ reports
 *.bak
 *.sql
 !backend/prisma/migrations/*/migration.sql
+!backend/prisma/hml-candidates/20261207150000_universal_diligence_rule_sets/migration.sql

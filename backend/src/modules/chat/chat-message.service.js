@@ -19,7 +19,7 @@ import {
 export const createChatMessageService = ({
   prisma,
   storage = null,
-  _config = null,
+  binaryStorage,
   now = () => new Date(),
   id = randomUUID,
 }) => {
@@ -102,7 +102,7 @@ export const createChatMessageService = ({
       const targetStorageKey = upload.targetStorageKey
         || (storage ? storage.createObjectKey() : `objects/${upload.id.slice(0, 2)}/${upload.id}.object`);
 
-      if (storage && upload.status !== 'PROMOTED') {
+      if (storage && !binaryStorage && upload.status !== 'PROMOTED') {
         await storage.promote(upload.stagingKey, targetStorageKey, {
           sizeBytes: upload.sizeBytes,
           sha256: upload.sha256,
@@ -117,6 +117,7 @@ export const createChatMessageService = ({
 
     // 2. Transação para inserir attachments e publicar mensagem
     const publishedMessage = await runCriticalTransaction(prisma, async (tx) => {
+      if (binaryStorage) await tx.$queryRaw`SELECT id FROM chat_messages WHERE id = ${messageRecord.id} FOR UPDATE`;
       const existingAttachments = await tx.chatMessageAttachment.findMany({
         where: { messageId: messageRecord.id },
       });
@@ -124,7 +125,7 @@ export const createChatMessageService = ({
       if (!existingAttachments.length) {
         for (let position = 0; position < orderedUploads.length; position++) {
           const upload = orderedUploads[position];
-          await tx.chatMessageAttachment.create({
+          const attachment = await tx.chatMessageAttachment.create({
             data: {
               id: id(),
               messageId: messageRecord.id,
@@ -139,6 +140,7 @@ export const createChatMessageService = ({
               origin: 'UPLOAD',
             },
           });
+          if (binaryStorage) await binaryStorage.write(tx, attachment.id, upload);
 
           await tx.chatAttachmentUpload.update({
             where: { id: upload.id },
@@ -167,6 +169,11 @@ export const createChatMessageService = ({
       });
     });
 
+    if (binaryStorage) {
+      await binaryStorage.cleanup(messageRecord.id).catch(() => {
+        console.error(JSON.stringify({ event: 'chat_attachment_staging_cleanup_failed', messageId: messageRecord.id }));
+      });
+    }
     return presentMessage(publishedMessage, { taskId });
   };
 
@@ -876,7 +883,7 @@ export const createChatMessageService = ({
 
     let fileExists;
     try {
-      fileExists = await storage.exists(attachment.storagePath);
+      fileExists = binaryStorage ? await binaryStorage.exists(attachment.id) : await storage.exists(attachment.storagePath);
     } catch {
       throw new AppError(503, 'CHAT_STORAGE_UNAVAILABLE', 'Falha ao consultar armazenamento privado.');
     }
@@ -907,7 +914,9 @@ export const createChatMessageService = ({
 
     let stream;
     try {
-      stream = await storage.openReadStream(attachment.storagePath);
+      stream = binaryStorage
+        ? (await binaryStorage.open(attachment)).createReadStream()
+        : await storage.openReadStream(attachment.storagePath);
     } catch {
       throw new AppError(503, 'CHAT_STORAGE_UNAVAILABLE', 'Não foi possível abrir o arquivo para streaming.');
     }

@@ -17,6 +17,7 @@ const DEFAULT_QUARANTINE_RETENTION_MS = 30 * 24 * 3_600_000; // 30 dias
 export function createChatAttachmentReconciliationService({
   prisma,
   storage = null,
+  binaryStorage,
   now = () => new Date(),
   id = randomUUID,
   workerToken: defaultWorkerToken = randomUUID(),
@@ -167,7 +168,7 @@ export function createChatAttachmentReconciliationService({
 
       // 3.1. Verificar se o destino definitivo já existe
       if (storage) {
-        const objectExists = await storage.exists(targetStorageKey);
+        const objectExists = !binaryStorage && await storage.exists(targetStorageKey);
         if (objectExists) {
           const head = await storage.head(targetStorageKey, { includeSha256: true });
           if (Number(head.sizeBytes) !== Number(upload.sizeBytes) || head.sha256.toLowerCase() !== upload.sha256.toLowerCase()) {
@@ -215,7 +216,7 @@ export function createChatAttachmentReconciliationService({
             };
           }
 
-          if (!dryRun) {
+          if (!dryRun && !binaryStorage) {
             // Promover staging para destino definitivo
             await storage.promote(upload.stagingKey, targetStorageKey, {
               sizeBytes: upload.sizeBytes,
@@ -255,6 +256,7 @@ export function createChatAttachmentReconciliationService({
     // 4. Finalização transacional idêntica à Fase 5.1.3 com revalidação estrita do lease
     try {
       await runCriticalTransaction(prisma, async (tx) => {
+        if (binaryStorage) await tx.$queryRaw`SELECT id FROM chat_messages WHERE id = ${messageId} FOR UPDATE`;
         const current = await tx.chatMessage.findUnique({ where: { id: messageId } });
         if (!current || current.status !== 'PENDING') {
           throw new Error('MESSAGE_NOT_PENDING');
@@ -270,7 +272,7 @@ export function createChatAttachmentReconciliationService({
         if (!existingAttachments.length) {
           for (let position = 0; position < verifiedUploads.length; position++) {
             const upload = verifiedUploads[position];
-            await tx.chatMessageAttachment.create({
+            const attachment = await tx.chatMessageAttachment.create({
               data: {
                 id: id(),
                 messageId,
@@ -285,6 +287,7 @@ export function createChatAttachmentReconciliationService({
                 origin: 'UPLOAD',
               },
             });
+            if (binaryStorage) await binaryStorage.write(tx, attachment.id, upload);
 
             await tx.chatAttachmentUpload.update({
               where: { id: upload.id },
@@ -613,6 +616,7 @@ export function createChatAttachmentReconciliationService({
     const deadline = startedAt.getTime() + timeoutMs;
 
     const messages = await reconcilePendingMessages({ dryRun, limit, workerToken });
+    if (!dryRun && binaryStorage) await binaryStorage.cleanup();
 
     if (now().getTime() > deadline) {
       return {

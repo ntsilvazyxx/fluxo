@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import { createChatAttachmentReconciliationService } from '../../src/modules/chat/chat-attachment-reconciliation.service.js';
 import { createLocalChatAttachmentStorage } from '../../src/modules/chat/chat-attachment.local-storage.js';
+import { createChatAttachmentDatabaseStorage } from '../../src/modules/chat/chat-attachment.database-storage.js';
 import { getChatHomologationDatabaseUrl } from '../../testing/chat-homologation-guard.js';
 
 const createMockPrisma = (initialData = {}) => {
@@ -175,6 +176,34 @@ describe('Reconciliador e consistência operacional dos anexos do Chat — Fase 
     assert.equal(prisma._data.chatAttachmentUploads[0].status, 'PROMOTED');
     assert.equal(prisma._data.chatMessageAttachments.length, 1);
     assert.equal(prisma._data.auditEvents.length, 1);
+  });
+
+  it('reconcilia mensagem pendente gravando o staging no banco', async () => {
+    const content = Buffer.from('staging retomável');
+    const staged = await storage.writeStaging(Readable.from([content]));
+    const messageId = randomUUID();
+    const prisma = createMockPrisma({
+      chatMessages: [{ id: messageId, status: 'PENDING' }],
+      chatAttachmentUploads: [{
+        id: randomUUID(), messageId, status: 'CLAIMED', stagingKey: staged.key,
+        originalName: 'teste.txt', mimeType: 'text/plain', sizeBytes: BigInt(staged.sizeBytes),
+        sha256: staged.sha256, uploadedById: randomUUID(),
+      }],
+    });
+    prisma.$queryRaw = async () => [{ bytes: 64 * 1024 * 1024 }];
+    let binary;
+    prisma.chatAttachmentBinary = {
+      create: async ({ data }) => { binary = data; },
+    };
+    const binaryStorage = createChatAttachmentDatabaseStorage(prisma, storage);
+    const reconciler = createChatAttachmentReconciliationService({ prisma, storage, binaryStorage });
+    const result = await reconciler.reconcileMessage({ id: messageId, status: 'PENDING' });
+    assert.equal(result.status, 'RECONCILED');
+    assert.deepEqual(binary.content, content);
+    assert.equal(binary.attachmentId, prisma._data.chatMessageAttachments[0].id);
+    assert.equal(binary.stagingPending, true);
+    assert.deepEqual(await storage.listKeys('objects'), []);
+    assert.equal(prisma._data.chatMessages[0].status, 'PUBLISHED');
   });
 
   // 2. Upload CLAIMED com staging existente

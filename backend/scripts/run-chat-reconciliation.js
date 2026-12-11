@@ -9,6 +9,8 @@ import {
 } from '../testing/chat-homologation-guard.js';
 import { createChatAttachmentReconciliationService } from '../src/modules/chat/chat-attachment-reconciliation.service.js';
 import { createLocalChatAttachmentStorage } from '../src/modules/chat/chat-attachment.local-storage.js';
+import { createChatAttachmentDatabaseStorage } from '../src/modules/chat/chat-attachment.database-storage.js';
+import { storageDriver } from '../src/infrastructure/database/attachment-binary.js';
 
 const rootEnv = path.resolve(import.meta.dirname, '../../.env.homologation.local');
 const localEnv = path.resolve(import.meta.dirname, '../.env.homologation.local');
@@ -45,6 +47,9 @@ async function main() {
     const reconciliationService = createChatAttachmentReconciliationService({
       prisma,
       storage,
+      binaryStorage: storageDriver(process.env.CHAT_ATTACHMENT_STORAGE_DRIVER, 'CHAT_ATTACHMENT_STORAGE_DRIVER') === 'database'
+        ? createChatAttachmentDatabaseStorage(prisma, storage)
+        : undefined,
     });
 
     const report = await reconciliationService.runFullReconciliation({

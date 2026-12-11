@@ -16,6 +16,8 @@ import { createTaskFileStorage } from './modules/attachments/task-file-storage.j
 import { createTaskFileScanner } from './modules/attachments/task-file-scanner.js';
 import { createTaskFileService } from './modules/attachments/task-file.service.js';
 import { createTaskFileUpload } from './modules/attachments/task-file-upload.js';
+import { createLocalChatAttachmentStorage } from './modules/chat/chat-attachment.local-storage.js';
+import { createChatAttachmentDatabaseStorage } from './modules/chat/chat-attachment.database-storage.js';
 
 // Match before CORS, body parsing and the router so denials also carry the policy.
 const privateMediaPath = /^\/api\/v1\/(?:images|task-uploads|tasks\/diligences\/inbox|tasks\/[^/]+\/(?:images|chat\/(?:messages|attachments)))(?:\/|$)/i;
@@ -39,6 +41,17 @@ export const createApp = ({
   });
   const receiveTaskFile = createTaskFileUpload({ taskFiles, config });
   app.locals.taskFiles = taskFiles;
+  const chatStaging = config.chatAttachmentStorageDriver === 'database'
+    ? createLocalChatAttachmentStorage({
+      rootPath: config.chatAttachmentStoragePath,
+      timeoutMs: config.chatAttachmentStorageTimeoutMs,
+      maxConcurrentWrites: config.chatAttachmentStorageMaxConcurrentWrites,
+    })
+    : undefined;
+  const chatBinaryStorage = chatStaging && createChatAttachmentDatabaseStorage(prisma, chatStaging);
+  app.locals.reconcileAttachments = async () => {
+    await Promise.all([taskFiles.reconcile(), chatBinaryStorage?.cleanup()]);
+  };
 
   app.set('trust proxy', config.trustProxy ?? false);
   app.disable('x-powered-by');
@@ -68,7 +81,9 @@ export const createApp = ({
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
 
-  app.use('/api/v1', createApiRouter({ prisma, config, passwordResetNotifier, taskFiles, receiveTaskFile, databaseReady }));
+  app.use('/api/v1', createApiRouter({
+    prisma, config, passwordResetNotifier, taskFiles, receiveTaskFile, databaseReady, storage: chatStaging,
+  }));
   app.use(notFound);
   app.use(errorHandler);
 

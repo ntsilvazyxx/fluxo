@@ -22,6 +22,21 @@ describe('Fase 5.1.6 — Homologação Integrada do Backend de Anexos do Chat (H
   let config;
   let jwtSecret;
   let app;
+  let attachmentService;
+
+  function createHttpApp() {
+    const instance = express();
+    instance.use(express.json());
+    instance.use('/api/v1/tasks', createTaskChatRouter({
+      prisma: mockPrisma,
+      config,
+      storage,
+      scanner: mockScanner,
+      attachmentService,
+    }));
+    instance.use(errorHandler);
+    return instance;
+  }
 
   // Entidades sintéticas
   const roleAdminId = 'role-admin';
@@ -297,7 +312,7 @@ describe('Fase 5.1.6 — Homologação Integrada do Backend de Anexos do Chat (H
       $transaction: async (op) => (typeof op === 'function' ? op(mockPrisma) : Promise.all(op)),
     };
 
-    const attachmentService = createChatAttachmentService({
+    attachmentService = createChatAttachmentService({
       prisma: mockPrisma,
       storage,
       scanner: mockScanner,
@@ -308,20 +323,57 @@ describe('Fase 5.1.6 — Homologação Integrada do Backend de Anexos do Chat (H
       conversationQuotaBytes: 250 * 1024 * 1024,
     });
 
-    app = express();
-    app.use(express.json());
-    app.use('/api/v1/tasks', createTaskChatRouter({
-      prisma: mockPrisma,
-      config,
-      storage,
-      scanner: mockScanner,
-      attachmentService,
-    }));
-    app.use(errorHandler);
+    app = createHttpApp();
   });
 
   afterEach(async () => {
     await rm(tmpRoot, { recursive: true, force: true });
+  });
+
+  it('publica e baixa binário pelo MariaDB sem objeto definitivo em disco', async () => {
+    const binaries = new Map();
+    mockPrisma.$queryRaw = async () => [{ bytes: 32 * 1024 * 1024 }];
+    mockPrisma.chatAttachmentBinary = {
+      create: async ({ data, select }) => {
+        assert.deepEqual(select, { attachmentId: true });
+        binaries.set(data.attachmentId, data);
+        return { attachmentId: data.attachmentId };
+      },
+      findMany: async () => [...binaries.values()].filter(({ stagingPending }) => stagingPending)
+        .map(({ attachmentId }) => {
+          const attachment = dbData.chatMessageAttachments.find(({ id }) => id === attachmentId);
+          return { attachment: { ...attachment, sourceUpload: dbData.chatAttachmentUploads[0] } };
+        }),
+      findUnique: async ({ where, select }) => {
+        const row = binaries.get(where.attachmentId);
+        return row ? Object.fromEntries(Object.keys(select).map((key) => [key, row[key]])) : null;
+      },
+      update: async ({ where, data }) => Object.assign(binaries.get(where.attachmentId), data),
+    };
+    config.chatAttachmentStorageDriver = 'database';
+    app = createHttpApp();
+    const token = await tokenFor(userTech1);
+    const route = `/api/v1/tasks/${taskId}/chat`;
+    const payload = 'Conteúdo de teste para o banco';
+    const upload = await request(app).post(`${route}/attachments/staged`).auth(token, { type: 'bearer' })
+      .field('clientUploadId', randomUUID()).attach('attachment', Buffer.from(payload), 'teste.txt');
+    assert.equal(upload.status, 201, upload.text);
+    const message = await request(app).post(`${route}/messages`).auth(token, { type: 'bearer' }).send({
+      clientMessageId: randomUUID(), stagedAttachmentIds: [upload.body.data.id],
+    });
+    assert.equal(message.status, 201, message.text);
+    const [attachment] = dbData.chatMessageAttachments;
+    const url = `${route}/messages/${attachment.messageId}/attachments/${attachment.id}/download`;
+    assert.deepEqual(await storage.listKeys('objects'), []);
+    assert.deepEqual(await storage.listKeys('staging'), []);
+    assert.equal(binaries.get(attachment.id).stagingPending, false);
+    const listing = await request(app).get(`${route}/messages`).auth(token, { type: 'bearer' });
+    assert.equal(listing.body.data.items[0].attachments[0].content, undefined);
+    assert.equal((await request(app).get(url).auth(token, { type: 'bearer' })).text, payload);
+    const outsider = await tokenFor(userOtherManager);
+    assert.equal((await request(app).get(url).auth(outsider, { type: 'bearer' })).status, 404);
+    binaries.delete(attachment.id);
+    assert.equal((await request(app).get(url).auth(token, { type: 'bearer' })).status, 404);
   });
 
   // Cenário 1 — Mensagem com texto e um anexo (Fluxo Completo)

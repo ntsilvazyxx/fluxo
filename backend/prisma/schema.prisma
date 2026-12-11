@@ -813,10 +813,21 @@ model TaskFile {
   sizeBytes    BigInt    @db.UnsignedBigInt
   checksum     String?   @db.Char(64)
   expiresAt    DateTime? @db.DateTime(3)
+  binary       TaskFileBinary?
 
   @@index([state, expiresAt])
   @@index([uploadedById, state])
   @@map("task_files")
+}
+
+model TaskFileBinary {
+  taskFileId     String   @id @db.Char(36)
+  content        Bytes    @db.LongBlob
+  stagingPending Boolean  @default(false)
+  file           TaskFile @relation(fields: [taskFileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([stagingPending, taskFileId])
+  @@map("task_file_binaries")
 }
 
 model TaskCycleNote {
@@ -1215,11 +1226,22 @@ model ChatMessageAttachment {
   message      ChatMessage           @relation(fields: [messageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sourceUpload ChatAttachmentUpload? @relation(fields: [sourceUploadId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   uploadedBy   User?                 @relation("UserChatMessageAttachments", fields: [uploadedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  binary       ChatAttachmentBinary?
 
   @@index([messageId])
   @@unique([messageId, position])
   @@index([uploadedById])
   @@map("chat_message_attachments")
+}
+
+model ChatAttachmentBinary {
+  attachmentId   String                @id @db.Char(36)
+  content        Bytes                 @db.LongBlob
+  stagingPending Boolean               @default(false)
+  attachment     ChatMessageAttachment @relation(fields: [attachmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([stagingPending, attachmentId])
+  @@map("chat_attachment_binaries")
 }
 
 /// Upload temporário privado. CLAIMED/PROMOTED são reservados à Fase 5.1.3.
